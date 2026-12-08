@@ -15,13 +15,13 @@
  */
 package com.asialjim.web4j.security;
 
+import com.asialjim.web4j.mvc.config.Web4jProperties;
 import com.asialjim.web4j.mvc.credential.Web4jCredentialExtractor;
 import com.asialjim.web4j.session.SessionStore;
 import com.asialjim.web4j.session.Web4jAuthenticator;
 import com.asialjim.web4j.session.Web4jSession;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.StringUtils;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -75,38 +75,24 @@ import java.util.Base64;
 @AutoConfiguration
 @ConditionalOnClass(HttpSecurity.class)
 public class Web4jSecurityAutoConfiguration {
-
-    /**
-     * 会话凭证的签名密钥配置项。
-     */
-    private static final String SECRET_PROPERTY = "${web4j.session.secret:}";
-
-    /**
-     * 默认的 CSRF Cookie 名。
-     */
-    private static final String CSRF_COOKIE = "${web4j.session.csrf-cookie:x-web4j-csrf}";
-
-    /**
-     * 默认的访问令牌 Cookie 名。
-     */
-    private static final String TOKEN_COOKIE = "${web4j.session.token-cookie:x-web4j-token}";
-
     /**
      * 凭证提取器。
      *
      * <p>默认从 Cookie 取。使用方要改成 {@code Authorization} 头或别的来源，
      * 声明自己的 {@link Web4jCredentialExtractor} Bean 即可。
      *
-     * @param tokenCookie 访问令牌 Cookie 名
-     * @param csrfCookie  CSRF 令牌 Cookie 名
+     * @param propertiesProvider 配置，可为空
      * @return 提取器
      */
     @Bean
     @ConditionalOnMissingBean
     public Web4jCredentialExtractor web4jCredentialExtractor(
-            @Value(TOKEN_COOKIE) String tokenCookie,
-            @Value(CSRF_COOKIE) String csrfCookie) {
-        return Web4jCredentialExtractor.cookies(tokenCookie, csrfCookie);
+            ObjectProvider<Web4jProperties> propertiesProvider) {
+
+        Web4jProperties.Session props = propertiesProvider
+                .getIfAvailable(Web4jProperties::new)
+                .getSession();
+        return Web4jCredentialExtractor.cookies(props.getTokenKey(), props.getCsrfKey());
     }
 
     /**
@@ -116,24 +102,28 @@ public class Web4jSecurityAutoConfiguration {
      * 跟着不注册——没有密钥就无法校验凭证，注册一个"永远认证失败"的组件没有意义，
      * 还会让使用方误以为链路已生效。
      *
-     * @param sessionStore 会话存储
-     * @param secretBase64 密钥的 Base64
+     * @param sessionStore              会话存储
+     * @param propertiesProvider 配置，可为空
      * @return 认证器；未配置密钥时为 {@code null}
      */
     @Bean
     @ConditionalOnMissingBean
     public Web4jAuthenticator web4jAuthenticator(
             SessionStore<Web4jSession> sessionStore,
-            @Value(SECRET_PROPERTY) String secretBase64) {
+            ObjectProvider<Web4jProperties> propertiesProvider) {
 
-        if (StringUtils.isBlank(secretBase64)) {
+        Web4jProperties.Session sessionProperties = propertiesProvider
+                .getIfAvailable(Web4jProperties::new)
+                .getSession();
+
+        if (sessionProperties.notConfigured()) {
             log.warn("[web4j-security]-装配-未配置 web4j.session.secret，会话认证不启用");
             throw new IllegalStateException("web4j.session.secret 未指定，请检查配置");
         }
 
         byte[] secret;
         try {
-            secret = Base64.getDecoder().decode(secretBase64);
+            secret = Base64.getDecoder().decode(sessionProperties.getSecret());
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException("web4j.session.secret 不是合法的 Base64，请检查配置", e);
         }

@@ -35,7 +35,7 @@ import java.util.Set;
  * <p><b>实现要求</b>：
  * <ul>
  *   <li>线程安全</li>
- *   <li>{@link #put}、{@link #touch} 与 {@link #ttl()} 必须用<b>同一个</b>存活时长，
+ *   <li>{@link #put}、{@link #putUserSessions(String, Set)} 与 {@link #ttl()} 必须用<b>同一个</b>存活时长，
  *       否则滑动续期会悄悄改变会话寿命</li>
  *   <li>过期的会话在 {@link #get} 时应当返回 {@code null}，
  *       不能返回已过期的数据</li>

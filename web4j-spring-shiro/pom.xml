@@ -60,14 +60,6 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- ShiroFilterFactoryBean / LifecycleBeanPostProcessor / 注解切面 -->
-        <dependency>
-            <groupId>org.apache.shiro</groupId>
-            <artifactId>shiro-spring</artifactId>
-            <version>${shiro.version}</version>
-            <scope>provided</scope>
-        </dependency>
-
         <dependency>
             <groupId>jakarta.servlet</groupId>
             <artifactId>jakarta.servlet-api</artifactId>

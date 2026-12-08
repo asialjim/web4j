@@ -10,7 +10,7 @@
     </parent>
 
     <artifactId>web4j-spring-mvc</artifactId>
-    <name>AsialJim::Web4J::Spring::mvc</name>
+    <name>AsialJim::Web4J::Spring::MVC</name>
 
     <properties>
         <maven.compiler.source>25</maven.compiler.source>

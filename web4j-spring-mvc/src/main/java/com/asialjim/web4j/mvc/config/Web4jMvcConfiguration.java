@@ -18,9 +18,9 @@ package com.asialjim.web4j.mvc.config;
 import com.asialjim.web4j.exception.*;
 import com.asialjim.web4j.internal.InternalCallDetector;
 import com.asialjim.web4j.mvc.internal.HmacInternalCallDetector;
+import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.StringUtils;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
@@ -39,7 +39,17 @@ import java.util.Objects;
  */
 @Slf4j
 @Configuration
+@AllArgsConstructor
 public class Web4jMvcConfiguration implements WebMvcConfigurer {
+
+    /**
+     * 内部调用配置。
+     *
+     * <p>用 {@link ObjectProvider} 而不是直接注入：本模块可能被单独引入（不经 starter），
+     * 那时容器里没有配置 Bean。取不到就用默认值——{@code secret} 为空等于"关闭内部调用
+     * 识别"，正是安全默认。
+     */
+    private final ObjectProvider<Web4jProperties> propertiesProvider;
 
     /**
      * 默认内容类型。
@@ -65,32 +75,33 @@ public class Web4jMvcConfiguration implements WebMvcConfigurer {
      * <p>密钥不合法时<b>抛异常而不是降级</b>：配错了却悄悄关掉识别，
      * 运维会以为链路是受保护的。
      *
-     * @param secretBase64  密钥的 Base64，可为空
-     * @param maxAgeSeconds 凭证有效期（秒）
      * @return 判定器
      */
     @Bean
-    public InternalCallDetector internalCallDetector(
-            @Value("${web4j.internal.secret:}") String secretBase64,
-            @Value("${web4j.internal.max-age-seconds:30}") long maxAgeSeconds) {
+    public InternalCallDetector internalCallDetector() {
 
-        if (StringUtils.isBlank(secretBase64)) {
+        Web4jProperties.Internal internalProperties = this.propertiesProvider
+                .getIfAvailable(Web4jProperties::new)
+                .getInternal();
+
+        if (!internalProperties.configured()) {
             log.debug("[web4j-internal]-装配-未配置 web4j.internal.secret，内部调用识别关闭");
             return InternalCallDetector.NEVER;
         }
 
         byte[] secret;
         try {
-            secret = Base64.getDecoder().decode(secretBase64);
+            secret = Base64.getDecoder().decode(internalProperties.getSecret());
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException(
                     "web4j.internal.secret 不是合法的 Base64，请检查配置", e);
         }
 
         if (log.isDebugEnabled())
-            log.debug("[web4j-internal]-装配-内部调用识别已启用 maxAgeSeconds={}", maxAgeSeconds);
+            log.debug("[web4j-internal]-装配-内部调用识别已启用 maxAgeSeconds={}",
+                    internalProperties.getMaxAgeSeconds());
 
-        return new HmacInternalCallDetector(secret, maxAgeSeconds);
+        return new HmacInternalCallDetector(secret, internalProperties.getMaxAgeSeconds());
     }
 
     /**

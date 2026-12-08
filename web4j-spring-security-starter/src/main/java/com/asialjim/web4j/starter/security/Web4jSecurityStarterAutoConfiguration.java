@@ -77,7 +77,6 @@ public class Web4jSecurityStarterAutoConfiguration {
      * @param web4jFilter         认证 Filter
      * @param entryPoint          未认证响应
      * @param accessDeniedHandler 无权限响应
-     * @param properties          授权规则配置
      * @return 过滤链
      */
     @Bean
@@ -87,7 +86,6 @@ public class Web4jSecurityStarterAutoConfiguration {
             Web4jAuthenticationFilter web4jFilter,
             AuthenticationEntryPoint entryPoint,
             AccessDeniedHandler accessDeniedHandler,
-            Web4jSecurityStarterProperties properties,
             Web4jProperties web4jProperties) {
 
         Web4jProperties.Access access = web4jProperties.getAccess();

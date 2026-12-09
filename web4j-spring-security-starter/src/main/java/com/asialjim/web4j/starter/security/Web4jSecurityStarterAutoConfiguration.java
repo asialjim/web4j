@@ -17,12 +17,12 @@ package com.asialjim.web4j.starter.security;
 
 import com.asialjim.web4j.mvc.config.Web4jProperties;
 import com.asialjim.web4j.security.Web4jAuthenticationFilter;
+import com.asialjim.web4j.security.Web4jSecurityCustomizer;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -56,8 +56,6 @@ import java.util.List;
 @Slf4j
 @AutoConfiguration
 @ConditionalOnClass(HttpSecurity.class)
-@EnableConfigurationProperties({Web4jSecurityStarterProperties.class, Web4jProperties.class})
-@ConditionalOnProperty(prefix = "web4j.security", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class Web4jSecurityStarterAutoConfiguration {
 
     /**
@@ -80,21 +78,20 @@ public class Web4jSecurityStarterAutoConfiguration {
      * @return 过滤链
      */
     @Bean
-    @ConditionalOnMissingBean
+    @ConditionalOnMissingBean(name = "web4jSecurityFilterChain")
     public SecurityFilterChain web4jSecurityFilterChain(
             HttpSecurity http,
             Web4jAuthenticationFilter web4jFilter,
             AuthenticationEntryPoint entryPoint,
             AccessDeniedHandler accessDeniedHandler,
-            Web4jProperties web4jProperties) {
+            Web4jProperties web4jProperties,
+            ObjectProvider<Web4jSecurityCustomizer> customizers) throws Exception {
 
         Web4jProperties.Access access = web4jProperties.getAccess();
         List<String> permitAll = List.copyOf(access.getPermitAll());
-        List<String> authenticated = List.copyOf(access.getAuthenticated());
 
         if (log.isDebugEnabled())
-            log.debug("[web4j-starter]-装配-过滤链 permitAll={} authenticated={} 默认需登录={}",
-                    permitAll, authenticated, access.isDefaultAuthenticated());
+            log.debug("[web4j-starter]-装配-过滤链 放行={}，其余需登录", permitAll);
 
         http
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -106,16 +103,33 @@ public class Web4jSecurityStarterAutoConfiguration {
                     if (!permitAll.isEmpty())
                         auth.requestMatchers(permitAll.toArray(String[]::new)).permitAll();
 
-                    if (!authenticated.isEmpty())
-                        auth.requestMatchers(authenticated.toArray(String[]::new)).authenticated();
-
-                    if (access.isDefaultAuthenticated())
-                        auth.anyRequest().authenticated();
-                    else
-                        auth.anyRequest().permitAll();
+                    // 名单外一律需要登录
+                    auth.anyRequest().authenticated();
                 })
                 .addFilterBefore(web4jFilter, AnonymousAuthenticationFilter.class);
 
+        applyCustomizers(http, customizers);
+
         return http.build();
+    }
+
+    /**
+     * 调用使用方声明的定制器。
+     *
+     * <p>用 {@code orderedStream} 按 {@code @Order} 排序后逐个调用，顺序可控。
+     *
+     * <p><b>异常原样透传</b>：这是启动期，抛出来就是"应用起不来"，包一层只会让
+     * 真正的原因变成 {@code getCause()} 里的第二层。
+     *
+     * @param http        构建器
+     * @param customizers 定制器
+     * @throws Exception 定制器抛出的任何异常
+     */
+    private static void applyCustomizers(HttpSecurity http,
+                                         ObjectProvider<Web4jSecurityCustomizer> customizers)
+            throws Exception {
+
+        for (Web4jSecurityCustomizer customizer : customizers.orderedStream().toList())
+            customizer.customize(http);
     }
 }

@@ -15,6 +15,7 @@
  */
 package com.asialjim.web4j.starter.shiro;
 
+import com.asialjim.web4j.mvc.config.Web4jProperties;
 import com.asialjim.web4j.shiro.Web4jShiroFilter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shiro.spring.web.ShiroFilterFactoryBean;
@@ -25,6 +26,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -42,7 +44,6 @@ import java.util.Map;
  * <pre>{@code
  * web4j:
  *   shiro:
- *     filter-name: web4j
  *     filter-chain:
  *       /login: anon
  *       /health: anon
@@ -58,6 +59,16 @@ import java.util.Map;
 @ConditionalOnClass(ShiroFilterFactoryBean.class)
 @EnableConfigurationProperties(Web4jShiroStarterProperties.class)
 public class Web4jShiroStarterAutoConfiguration {
+
+    /**
+     * Shiro 内置的放行 filter 名。
+     */
+    private static final String ANON_FILTER = "anon";
+
+    /**
+     * 兜底路径模式。
+     */
+    private static final String DEFAULT_PATTERN = "/**";
 
     /**
      * 注册器：把 web4j 的认证过滤器挂进官方 {@code ShiroFilterFactoryBean}。
@@ -95,18 +106,57 @@ public class Web4jShiroStarterAutoConfiguration {
     @ConditionalOnMissingBean(name = "web4jFilterChainApplier")
     public Web4jFilterChainApplier web4jFilterChainApplier(
             ShiroFilterFactoryBean factory,
-            Web4jShiroStarterProperties properties) {
+            Web4jShiroStarterProperties properties,
+            Web4jProperties web4jProperties) {
 
-        Map<String, String> chain = properties.getFilterChain();
+        Map<String, String> chain = buildFilterChain(properties, web4jProperties);
+
         if (chain.isEmpty()) {
             log.warn("[web4j-starter]-装配-Shiro 过滤链为空，所有请求将被放行。"
-                    + "请配置 web4j.shiro.filter-chain");
+                    + "请配置 web4j.access.* 或 web4j.shiro.filter-chain");
             return new Web4jFilterChainApplier(factory, Map.of());
         }
 
         if (log.isDebugEnabled())
-            log.debug("[web4j-starter]-装配-Shiro 过滤链 {} 条", chain.size());
+            log.debug("[web4j-starter]-装配-Shiro 过滤链 {} 条：{}", chain.size(), chain);
 
         return new Web4jFilterChainApplier(factory, chain);
+    }
+
+    /**
+     * 把两处配置合成一条过滤器链。
+     *
+     * <p><b>顺序即优先级</b>——Shiro 先匹配先赢，所以：
+     * <ol>
+     *   <li><b>使用方显式配的</b> {@code web4j.shiro.filter-chain} 排最前，
+     *       它们能用任意 filter（{@code anon} / {@code authc} / 业务自定义），
+     *       也能覆盖下面两条</li>
+     *   <li>{@code web4j.access.permit-all} → {@code anon}</li>
+     *   <li>兜底 {@code /**} → {@value Web4jShiroFilter#NAME}，<b>名单外一律需登录</b></li>
+     * </ol>
+     *
+     * <p>用 {@code putIfAbsent} 而不是 {@code put}：使用方显式写了同一个路径时以他的为准，
+     * 不会被这里推导出来的规则覆盖。
+     *
+     * <p><b>兜底用 {@value Web4jShiroFilter#NAME} 而不是 Shiro 内置的 {@code authc}</b>：
+     * {@code authc} 依赖 Shiro 自己的表单登录流程（{@code FormAuthenticationFilter}），
+     * 而这里用的是 web4j 的凭证体系，两者对不上。
+     *
+     * @param properties      starter 配置
+     * @param web4jProperties 访问规则
+     * @return 合并后的过滤器链
+     */
+    private Map<String, String> buildFilterChain(Web4jShiroStarterProperties properties,
+                                                 Web4jProperties web4jProperties) {
+
+        Map<String, String> chain = new LinkedHashMap<>(properties.getFilterChain());
+
+        for (String path : web4jProperties.getAccess().getPermitAll())
+            chain.putIfAbsent(path, ANON_FILTER);
+
+        // 名单外一律需登录
+        chain.putIfAbsent(DEFAULT_PATTERN, Web4jShiroFilter.NAME);
+
+        return chain;
     }
 }

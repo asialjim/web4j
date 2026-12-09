@@ -75,12 +75,12 @@ public class Web4jShiroFilterRegistrar implements BeanPostProcessor {
 
         Map<String, Filter> existing = factory.getFilters();
         Map<String, Filter> merged = existing == null ? new HashMap<>() : new HashMap<>(existing);
-        merged.put(this.properties.getFilterName(), filter);
+        merged.put(Web4jShiroFilter.NAME, filter);
         factory.setFilters(merged);
 
         if (log.isDebugEnabled())
             log.debug("[web4j-starter]-注册-认证过滤器 名称={} 已有过滤器={}",
-                    this.properties.getFilterName(), existing == null ? 0 : existing.size());
+                    Web4jShiroFilter.NAME, existing == null ? 0 : existing.size());
 
         return bean;
     }

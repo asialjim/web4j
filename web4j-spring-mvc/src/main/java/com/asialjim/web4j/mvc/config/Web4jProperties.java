@@ -31,9 +31,25 @@ import java.util.Set;
  *
  * <h2>为什么是纯 POJO</h2>
  *
- * <p>不带 {@code @ConfigurationProperties}：本模块不依赖 Spring Boot。绑定由各 starter
- * 的 {@code @EnableConfigurationProperties(Web4jProperties.class)} 完成。好处是
- * 这个类在任何环境 {@code new} 出来就能用，测试里不需要起容器。
+ * <p>不带 {@code @ConfigurationProperties}：本模块<b>不依赖 Spring Boot</b>，
+ * 连 {@code spring-boot} 那个只有注解的包都不引。
+ *
+ * <p>绑定由 starter 完成——注解标在 {@code @Bean} 方法上而不是类上：
+ *
+ * <pre>{@code
+ * @Bean
+ * @ConfigurationProperties(prefix = "web4j")
+ * public Web4jProperties web4jProperties() {
+ *     return new Web4jProperties();
+ * }
+ * }</pre>
+ *
+ * <p>这个位置是有讲究的：{@code @EnableConfigurationProperties(X.class)} 对没有注解的
+ * 类只注册、不绑定——配置读进来全是默认值，不报错。标在 {@code @Bean} 上就没有
+ * 这个陷阱，而且把"怎么绑定"这件事留在了知道 Spring Boot 存在的那一层。
+ *
+ * <p>类本身因此保持纯 POJO：默认构造 + setter，任何环境 {@code new} 出来就能用，
+ * 测试里不需要起容器。
  *
  * <h2>为什么 access 只有一份</h2>
  *
@@ -80,10 +96,10 @@ public class Web4jProperties {
         private long maxAgeSeconds = 30;
 
         /**
-         * @return 是否已配置密钥
+         * @return 是否<b>没有</b>配置密钥
          */
-        public boolean configured() {
-            return this.secret != null && !this.secret.isBlank();
+        public boolean notConfigured() {
+            return this.secret == null || this.secret.isBlank();
         }
     }
 
@@ -124,6 +140,12 @@ public class Web4jProperties {
 
     /**
      * 访问规则。
+     *
+     * <p><b>只有两类</b>：{@link #permitAll} 里的无需登录，<b>其余全部需要登录</b>。
+     *
+     * <p>不提供"哪些路径需要登录"这一项不是偷懒——它只会制造第三种状态：
+     * 一个接口既不在放行名单、也不在需登录名单，于是它的可见性取决于
+     * {@code default-*} 的默认值。两档之外没有第三种，这个问题就不存在。
      */
     @Data
     public static class Access {
@@ -137,35 +159,12 @@ public class Web4jProperties {
                 Set.of("/login", "/health", "/actuator/**"));
 
         /**
-         * 需要登录的路径（Ant 风格）。
-         *
-         * <p>对应 Shiro 的 {@code authc}。
-         */
-        private Set<String> authenticated = new LinkedHashSet<>();
-
-        /**
-         * 未匹配上面两组时是否需要登录。
-         *
-         * <p>默认 {@code true}——<b>默认拒绝</b>：新增接口忘了配规则时会被要求登录，
-         * 而不是意外公开。
-         */
-        private boolean defaultAuthenticated = true;
-
-        /**
          * 凭证来源。
          *
          * <p>只影响基础认证（{@code Web4jAuthFilter}）——Spring Security 与 Shiro
          * 的提取器由各自 starter 决定。
          */
         private Source source = Source.HEADER;
-
-        /**
-         * 是否启用基础认证。
-         *
-         * <p><b>引了 Spring Security 或 Shiro 就设 false</b>：它们有自己的过滤链，
-         * 重复认证会让同一个请求走两遍 {@code Web4jAuthenticator}。
-         */
-        private boolean basicEnabled = true;
 
         /**
          * 凭证来源。

@@ -75,27 +75,19 @@ public class Web4jAuthFilter extends OncePerRequestFilter {
     private final Web4jAuthenticator authenticator;
     private final Web4jCredentialExtractor extractor;
     private final Set<String> permitAll;
-    private final Set<String> authenticated;
-    private final boolean defaultAuthenticated;
     private final PathMatcher pathMatcher = new AntPathMatcher();
 
     /**
      * @param authenticator        会话认证器
      * @param extractor            凭证提取器
-     * @param permitAll            放行的路径模式
-     * @param authenticated        需要登录的路径模式
-     * @param defaultAuthenticated 未匹配上面两组时是否需要登录
+     * @param permitAll 放行的路径模式，其余路径一律要求会话
      */
     public Web4jAuthFilter(Web4jAuthenticator authenticator,
                            Web4jCredentialExtractor extractor,
-                           Set<String> permitAll,
-                           Set<String> authenticated,
-                           boolean defaultAuthenticated) {
+                           Set<String> permitAll) {
         this.authenticator = Objects.requireNonNull(authenticator, "authenticator 不能为空");
         this.extractor = Objects.requireNonNull(extractor, "extractor 不能为空");
         this.permitAll = permitAll == null ? Collections.emptySet() : Set.copyOf(permitAll);
-        this.authenticated = authenticated == null ? Collections.emptySet() : Set.copyOf(authenticated);
-        this.defaultAuthenticated = defaultAuthenticated;
     }
 
     @Override
@@ -162,12 +154,8 @@ public class Web4jAuthFilter extends OncePerRequestFilter {
                 return false;
         }
 
-        for (String pattern : this.authenticated) {
-            if (this.pathMatcher.match(pattern, path))
-                return true;
-        }
-
-        return this.defaultAuthenticated;
+        // 名单外一律要求登录：新增接口忘了配，是被保护而不是意外公开
+        return true;
     }
 
     /**

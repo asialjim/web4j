@@ -31,26 +31,21 @@ import java.util.Map;
 public class Web4jShiroStarterProperties {
 
     /**
-     * 认证过滤器在过滤器链里的名字。
-     *
-     * <p>配置 {@code filter-chain} 时用这个名字引用它，例如 {@code "/api/**": "web4j"}。
-     */
-    private String filterName = "web4j";
-
-    /**
      * 过滤器链定义：路径 → 过滤器名。
      *
-     * <p><b>顺序敏感</b>，用 {@link LinkedHashMap} 保证声明顺序——Shiro 是
-     * "先匹配先赢"，和 Shiro 官方的语义一致。
+     * <p><b>这一项只用于追加或覆盖</b>。常规场景不需要配它——
+     * {@code web4j.access.permit-all} / {@code access.authenticated} 已经会自动推导出
+     * {@code anon} 与本 starter 的认证 filter 两条规则。
      *
-     * <p>常用值：
+     * <p>什么时候需要它：
      * <ul>
-     *   <li>{@code anon} —— 完全放行</li>
-     *   <li>{@value #DEFAULT_FILTER_NAME} 的默认值 {@code web4j} —— 用 web4j 的凭证认证</li>
+     *   <li>某个路径要用别的 Shiro filter（{@code authc} / {@code roles[ADMIN]} /
+     *       业务自定义 filter）</li>
+     *   <li>要覆盖 {@code access} 推导出来的规则</li>
      * </ul>
      *
-     * <p>默认为空。<b>空映射意味着 Shiro 的过滤链是空的，所有请求放行</b>——
-     * 这是危险默认，所以启动时会打 warn 提醒配置。
+     * <p><b>顺序敏感</b>，用 {@link LinkedHashMap} 保证声明顺序——Shiro 先匹配先赢。
+     * 这里配的规则排在最前面，优先级高于 {@code access} 推导出来的。
      */
     private Map<String, String> filterChain = new LinkedHashMap<>();
 

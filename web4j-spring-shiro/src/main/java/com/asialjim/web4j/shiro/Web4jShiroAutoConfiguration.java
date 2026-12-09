@@ -59,9 +59,6 @@ import java.util.Objects;
 public class Web4jShiroAutoConfiguration {
 
     /**
-     * 会话凭证的签名密钥配置项。
-     */
-    /**
      * 会话认证器。
      *
      * <p>未配置密钥时不注册，避免"装配完成但永远认证失败"。

@@ -62,6 +62,14 @@ import java.util.Set;
 public class Web4jShiroFilter extends AuthenticatingFilter {
 
     /**
+     * 过滤器在 Shiro 链里的固定名称。
+     *
+     * <p>固定而不开放配置——它在 {@code filter-chain} 里被引用，名字由使用方随便改
+     * 只会让"复制别人文档里的 {@code web4j: anon} 却不生效"这种事发生。
+     */
+    public static final String NAME = "web4j";
+
+    /**
      * 不校验 CSRF 的方法。
      *
      * <p>与 {@code Web4jAuthenticationFilter} 保持同一套判断，两个适配模块的行为

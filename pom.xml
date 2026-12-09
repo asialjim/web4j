@@ -40,6 +40,9 @@
         <module>web4j-spring-mvc</module>
         <module>web4j-spring-security</module>
         <module>web4j-spring-shiro</module>
+        <module>web4j-spring-client</module>
+        <module>web4j-spring-client-restclient</module>
+        <module>web4j-spring-client-webclient</module>
         <module>web4j-spring-mvc-starter</module>
         <module>web4j-spring-security-starter</module>
         <module>web4j-spring-shiro-starter</module>
@@ -55,6 +58,8 @@
         <junit.version>5.13.4</junit.version>
         <slf4j.version>2.0.17</slf4j.version>
         <spring-boot.version>4.2.0</spring-boot.version>
+        <!-- 只用它的 @LoadBalanced 注解，不传递依赖 -->
+        <spring-cloud.version>5.0.1</spring-cloud.version>
     </properties>
 
     <dependencyManagement>

@@ -146,7 +146,9 @@ public interface Web4jCredentialExtractor {
     static Web4jCredentialExtractor bearer(String csrfKey) {
         return request -> {
             String header = Optional.ofNullable(request.getHeader(AUTHORIZATION)).orElse(StringUtils.EMPTY);
-            String token = Strings.CS.removeStart(header, BEARER);
+            // 用 CI 而非 CS：RFC 7235 §2.1 规定 auth-scheme 不区分大小写，
+            // "bearer xxx" 与 "Bearer xxx" 等价
+            String token = Strings.CI.removeStart(header, BEARER);
             String csrf = header(csrfKey, request);
             return new SessionToken(token, csrf);
         };

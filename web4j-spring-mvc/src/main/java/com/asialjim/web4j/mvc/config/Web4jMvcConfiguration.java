@@ -84,7 +84,7 @@ public class Web4jMvcConfiguration implements WebMvcConfigurer {
                 .getIfAvailable(Web4jProperties::new)
                 .getInternal();
 
-        if (!internalProperties.configured()) {
+        if (internalProperties.notConfigured()) {
             log.debug("[web4j-internal]-装配-未配置 web4j.internal.secret，内部调用识别关闭");
             return InternalCallDetector.NEVER;
         }

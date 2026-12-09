@@ -29,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.util.PathMatcher;
+import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -119,7 +120,11 @@ public class Web4jAuthFilter extends OncePerRequestFilter {
      */
     private void authenticateIfPresent(HttpServletRequest request) {
         SessionToken credentials = this.extractor.extract(request);
-        if (Objects.isNull(credentials))
+
+        // 凭证提取器的契约是"把能拿到的都拿出来"，不保证非空也不保证字段完整——
+        // 实际实现永远返回对象，很可能 token 为 null。只判对象非空等于没判，
+        // 每个无凭证请求都会走一次 authenticate 抛 LOGIN_REQUIRED 再被 catch
+        if (Objects.isNull(credentials) || !StringUtils.hasText(credentials.token()))
             return;
 
         try {

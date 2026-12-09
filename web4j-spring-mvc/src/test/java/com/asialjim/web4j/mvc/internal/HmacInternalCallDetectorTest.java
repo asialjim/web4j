@@ -16,7 +16,6 @@
 package com.asialjim.web4j.mvc.internal;
 
 import com.asialjim.standard4j.exception.SystemErrorCode;
-import com.asialjim.standard4j.result.PageMeta;
 import com.asialjim.standard4j.result.Result;
 import com.asialjim.util4j.crypto.HmacUtil;
 import com.asialjim.util4j.crypto.TokenUtil;
@@ -149,31 +148,14 @@ class HmacInternalCallDetectorTest {
     }
 
     @Test
-    @DisplayName("成功响应写状态码与业务码，分页信息一并写入")
+    @DisplayName("成功响应只写状态码与业务码")
     void writesSuccessHeaders() {
-        HttpHeaders headers = new HttpHeaders();
-        Result<Object> result = Result.ok("data", PageMeta.of(25, 10, 2));
-
-        InternalResponseHeaders.writeSuccess(headers, result);
-
-        assertThat(headers.getFirst(InternalCallHeaders.RES_STATUS)).isEqualTo("200");
-        assertThat(headers.getFirst(InternalCallHeaders.RES_PAGE)).isEqualTo("2");
-        assertThat(headers.getFirst(InternalCallHeaders.RES_SIZE)).isEqualTo("10");
-        assertThat(headers.getFirst(InternalCallHeaders.RES_PAGES)).isEqualTo("3");
-        assertThat(headers.getFirst(InternalCallHeaders.RES_TOTAL)).isEqualTo("25");
-        assertThat(headers.getFirst(InternalCallHeaders.RES_MSG)).isNull();
-    }
-
-    @Test
-    @DisplayName("无分页时不写分页头")
-    void skipsPageHeadersWhenAbsent() {
         HttpHeaders headers = new HttpHeaders();
 
         InternalResponseHeaders.writeSuccess(headers, Result.ok("data"));
 
         assertThat(headers.getFirst(InternalCallHeaders.RES_STATUS)).isEqualTo("200");
-        assertThat(headers.getFirst(InternalCallHeaders.RES_PAGE)).isNull();
-        assertThat(headers.getFirst(InternalCallHeaders.RES_TOTAL)).isNull();
+        assertThat(headers.getFirst(InternalCallHeaders.RES_MSG)).isNull();
     }
 
     @Test

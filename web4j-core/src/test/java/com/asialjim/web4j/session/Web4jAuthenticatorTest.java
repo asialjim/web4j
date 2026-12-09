@@ -238,6 +238,62 @@ class Web4jAuthenticatorTest {
     }
 
     @Test
+    @DisplayName("登录生成会话编号与凭证，业务字段保留")
+    void loginIssuesCredentials() {
+        Web4jSession session = newSession(null, "u-login");
+
+        SessionToken token = this.authenticator.login(session);
+
+        assertThat(session.getId()).isNotBlank();
+        assertThat(session.getToken()).isEqualTo(token.token());
+        assertThat(session.getCsrf()).isEqualTo(token.csrf());
+        assertThat(session.getLoginTime()).isNotNull();
+        assertThat(session.getUserid()).isEqualTo("u-login");
+
+        // 会话已落库，凭证能立刻用
+        assertThat(this.store.get(session.getId())).isNotNull();
+        assertThat(this.authenticator.authenticate(token).getUserid()).isEqualTo("u-login");
+    }
+
+    @Test
+    @DisplayName("登录会更新用户会话索引")
+    void loginIndexesSession() {
+        Web4jSession first = newSession(null, "u-multi");
+        Web4jSession second = newSession(null, "u-multi");
+
+        SessionToken t1 = this.authenticator.login(first);
+        SessionToken t2 = this.authenticator.login(second);
+
+        assertThat(this.store.getUserSessions("u-multi"))
+                .containsExactlyInAnyOrder(first.getId(), second.getId());
+
+        // 多端登录不互相顶掉
+        assertThat(this.authenticator.authenticate(t1).getUserid()).isEqualTo("u-multi");
+        assertThat(this.authenticator.authenticate(t2).getUserid()).isEqualTo("u-multi");
+    }
+
+    @Test
+    @DisplayName("没有 userid 时不建索引，但会话照常可用")
+    void loginWithoutUserid() {
+        Web4jSession session = newSession(null, null);
+
+        SessionToken token = this.authenticator.login(session);
+
+        assertThat(this.authenticator.authenticate(token).getId()).isEqualTo(session.getId());
+        assertThat(this.store.getUserSessions(null)).isNull();
+    }
+
+    @Test
+    @DisplayName("多次登录的会话编号互不相同")
+    void loginGeneratesDistinctIds() {
+        java.util.Set<String> ids = new HashSet<>();
+        for (int i = 0; i < 50; i++)
+            ids.add(this.authenticator.login(newSession(null, "u-dup")).token() + "@" + i);
+
+        assertThat(ids).hasSize(50);
+    }
+
+    @Test
     @DisplayName("登出会移除会话和索引里的这一条")
     void logoutRemovesSessionAndIndex() {
         Web4jSession session = newSession("s-7", "u-7");

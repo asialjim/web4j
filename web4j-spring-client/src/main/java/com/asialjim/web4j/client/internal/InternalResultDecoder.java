@@ -20,6 +20,8 @@ import com.asialjim.standard4j.exception.ResCode;
 import com.asialjim.standard4j.exception.SystemErrorCode;
 import com.asialjim.web4j.internal.InternalCallHeaders;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import java.util.function.Function;
 
@@ -41,7 +43,14 @@ import java.util.function.Function;
  * <h2>为什么接 {@link Function} 而不是 {@code HttpHeaders}</h2>
  *
  * <p>抽象层不依赖 Spring Web。{@code RestClient} 那边传
- * {@code headers::getOrEmpty}，{@code WebClient} 那边传自己的写法。
+ * {@code headers::getOrEmpty}，{@code WebClient} 那边传 {@code headers::header}。
+ *
+ * <h2>只处理错误，不处理分页</h2>
+ *
+ * <p>分页信息不进响应头。服务端如果是分页查询，返回类型本就该显式声明成
+ * {@code Result<List<T>>} 这类带分页语义的类型，而不是让框架从
+ * {@code List} 自动包装——那样 {@code page} 只能靠副作用传递，客户端还得
+ * 再猜回来。分页是业务语义，交给业务类型表达。
  *
  * @author <a href="mailto:asialjim@hotmail.com">Asial Jim</a>
  */
@@ -64,7 +73,7 @@ public final class InternalResultDecoder {
             return;
 
         String code = firstNonBlank(headerReader.apply(InternalCallHeaders.RES_CODE));
-        String message = firstNonBlank(headerReader.apply(InternalCallHeaders.RES_MSG));
+        String message = decodeMessage(firstNonBlank(headerReader.apply(InternalCallHeaders.RES_MSG)));
 
         ResCode resCode = ResultErrors.of(resolved, code);
 
@@ -72,6 +81,29 @@ public final class InternalResultDecoder {
             throw resCode.ex();
 
         throw resCode.ex(message);
+    }
+
+    /**
+     * 解码错误消息。
+     *
+     * <p>服务端的 {@code InternalResponseHeaders.writeFailure} 会把消息做 Base64——
+     * 中文和换行不能直接进 HTTP 头。不在这里解码的话，调用方看到的是
+     * {@code 6LWE5LiN6Laz} 这种乱码。
+     *
+     * <p>解码失败时退回原文：对端可能是别的实现（没用 Base64），
+     * 那种情况下原文就是可读的。
+     *
+     * @param encoded 头里的原始值
+     * @return 解码后的消息；输入为空返回 {@code null}
+     */
+    private static String decodeMessage(String encoded) {
+        if (encoded == null || encoded.isBlank())
+            return null;
+        try {
+            return new String(Base64.getDecoder().decode(encoded.trim()), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return encoded;
+        }
     }
 
     /**

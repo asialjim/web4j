@@ -59,21 +59,6 @@ public interface InternalCallHeaders {
     String RES_MSG = "x-res-msg";
 
     /**
-     * 响应头：当前页。
-     */
-    String RES_PAGE = "x-res-page";
-
-    /**
-     * 响应头：每页条数。
-     */
-    String RES_SIZE = "x-res-size";
-
-    /**
-     * 响应头：总页数。
-     */
-    String RES_PAGES = "x-res-pages";
-
-    /**
      * 响应头：总记录数。
      */
     String RES_TOTAL = "x-res-total";

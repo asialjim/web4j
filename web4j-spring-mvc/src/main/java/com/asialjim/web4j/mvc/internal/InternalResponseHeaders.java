@@ -15,7 +15,6 @@
  */
 package com.asialjim.web4j.mvc.internal;
 
-import com.asialjim.standard4j.result.PageMeta;
 import com.asialjim.standard4j.result.Result;
 import com.asialjim.web4j.internal.InternalCallHeaders;
 import org.springframework.http.HttpHeaders;
@@ -60,15 +59,6 @@ public final class InternalResponseHeaders {
     public static void writeSuccess(HttpHeaders headers, Result<?> result) {
         headers.set(InternalCallHeaders.RES_STATUS, String.valueOf(result.status()));
         headers.set(InternalCallHeaders.RES_CODE, result.code());
-
-        PageMeta page = result.page();
-        if (page == null)
-            return;
-
-        headers.set(InternalCallHeaders.RES_PAGE, String.valueOf(page.currentPage()));
-        headers.set(InternalCallHeaders.RES_SIZE, String.valueOf(page.pageSize()));
-        headers.set(InternalCallHeaders.RES_PAGES, String.valueOf(page.totalPages()));
-        headers.set(InternalCallHeaders.RES_TOTAL, String.valueOf(page.totalRecords()));
     }
 
     /**

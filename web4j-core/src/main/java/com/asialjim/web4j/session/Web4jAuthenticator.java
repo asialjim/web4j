@@ -15,6 +15,7 @@
  */
 package com.asialjim.web4j.session;
 
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
@@ -135,6 +136,62 @@ public class Web4jAuthenticator {
      *
      * @param sessionToken 一对凭证
      */
+    /**
+     * 建立会话，返回一对凭证。
+     *
+     * <p><b>调用方只需填业务字段</b>：{@code userid}、{@code roles}、{@code permissions}、
+     * 渠道信息等。会话编号、令牌、CSRF、登录时间由这里生成——随机源和签名算法
+     * 不该散落在业务代码里。
+     *
+     * <p>同时维护"用户 → 会话集合"索引：{@link #logout} 要靠它把某个用户的
+     * 其他会话清理掉（比如"退出所有设备"）。没有这个写入点，那个清理逻辑
+     * 永远不会被触发。
+     *
+     * <p><b>同一用户多次登录会累积会话</b>，不会顶掉旧的——多端登录是正常需求。
+     * 要"单点登录"得由调用方先 {@link SessionStore#removeUserSessions} 再 login。
+     *
+     * @param session 会话，业务字段已填好
+     * @return 一对凭证
+     */
+    public SessionToken login(Web4jSession session) {
+        Objects.requireNonNull(session, "session 不能为空");
+
+        session.setId(SessionTokenUtil.newSessionId());
+
+        SessionToken token = SessionTokenUtil.issue(this.secret, session.getId());
+        session.setToken(token.token());
+        session.setCsrf(token.csrf());
+
+        if (Objects.isNull(session.getLoginTime()))
+            session.setLoginTime(LocalDateTime.now());
+
+        this.sessionStore.put(session);
+        indexSession(session);
+
+        return token;
+    }
+
+    /**
+     * 把会话登进"用户 → 会话集合"索引。
+     *
+     * @param session 会话
+     */
+    private void indexSession(Web4jSession session) {
+        String userid = session.getUserid();
+        if (Objects.isNull(userid) || userid.isBlank())
+            return;
+
+        Set<String> existing = this.sessionStore.getUserSessions(userid);
+        Set<String> sessionIds = Objects.isNull(existing)
+                ? new HashSet<>()
+                : new HashSet<>(existing);
+
+        if (!sessionIds.add(session.getId()))
+            return;
+
+        this.sessionStore.putUserSessions(userid, sessionIds);
+    }
+
     public void logout(SessionToken sessionToken) {
         Web4jSession session = this.authenticate(sessionToken);
         this.sessionStore.remove(session.getId());

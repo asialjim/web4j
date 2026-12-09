@@ -16,11 +16,12 @@
 package com.asialjim.web4j.shiro;
 
 import com.asialjim.web4j.mvc.config.Web4jProperties;
-import com.asialjim.web4j.mvc.credential.Web4jCredentialExtractor;
 import com.asialjim.web4j.session.SessionStore;
 import com.asialjim.web4j.session.Web4jAuthenticator;
 import com.asialjim.web4j.session.Web4jSession;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shiro.authz.Authorizer;
+import org.apache.shiro.authz.ModularRealmAuthorizer;
 import org.apache.shiro.realm.Realm;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -29,27 +30,16 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.annotation.Bean;
 
 import java.util.Base64;
+import java.util.List;
 import java.util.Objects;
 
 /**
- * Shiro 侧装配：只提供 web4j 自己的三个部件。
+ * Shiro 侧的装配。
  *
- * <p><b>不装配 Shiro 的基础设施</b>——{@code SecurityManager}、
- * {@code LifecycleBeanPostProcessor}、{@code AuthorizationAttributeSourceAdvisor}、
- * {@code DefaultAdvisorAutoProxyCreator}、{@code ShiroFilterFactoryBean} 全部由官方的
- * {@code shiro-spring-boot-web-starter} 提供。这里再声明一遍只会造成两套 Bean 定义
- * 互相覆盖，谁生效取决于装配顺序。
- *
- * <p>所以本模块只给三样东西：
- * <ul>
- *   <li>{@link Web4jAuthenticator} —— 凭证换会话的纯逻辑</li>
- *   <li>{@link Web4jShiroRealm} —— 官方 {@code SecurityManager} 会收集容器里的
- *       {@code Realm}，它自动生效</li>
- *   <li>{@link Web4jShiroFilter} —— 认证过滤器，由 starter 按名字注册进
- *       {@code ShiroFilterFactoryBean} 的 {@code filters}</li>
- * </ul>
- *
- * <p>要配路径规则，用官方的 {@code ShiroFilterFactoryBean}——本模块不碰它。
+ * <p>只提供三样东西：{@link Web4jAuthenticator}（会话认证）、{@link Authorizer}、
+ * {@link Web4jShiroRealm}。其余全部交给官方
+ * {@code shiro-spring-boot-web-starter}——{@code SecurityManager}、
+ * {@code LifecycleBeanPostProcessor}、{@code ShiroFilterFactoryBean} 都由它提供。
  *
  * @author <a href="mailto:asialjim@hotmail.com">Asial Jim</a>
  */
@@ -59,69 +49,88 @@ import java.util.Objects;
 public class Web4jShiroAutoConfiguration {
 
     /**
+     * 会话凭证的签名密钥配置键，与 mvc / security 两条路径共用。
+     */
+    private static final String SESSION_SECRET = "web4j.session.secret";
+
+    /**
      * 会话认证器。
      *
-     * <p>未配置密钥时不注册，避免"装配完成但永远认证失败"。
+     * <p>缺 {@code SessionStore} 或密钥时返回 {@code null}——此时 Shiro 侧没有可用的
+     * 认证器，Realm 也不会创建，应用启动会明确失败而不是静默放行所有请求。
      *
-     * @param sessionStore              会话存储
-     * @param propertiesProvider 配置，可为空
-     * @return 认证器；未配置密钥时为 {@code null}
+     * @param sessionStore       会话存储
+     * @param propertiesProvider 配置
+     * @return 认证器；条件不满足时为 {@code null}
      */
     @Bean
     @ConditionalOnMissingBean
     public Web4jAuthenticator web4jAuthenticator(
-            SessionStore<Web4jSession> sessionStore,
+            ObjectProvider<SessionStore<Web4jSession>> sessionStore,
             ObjectProvider<Web4jProperties> propertiesProvider) {
 
-        Web4jProperties.Session sessionProperties = propertiesProvider
+        SessionStore<Web4jSession> store = sessionStore.getIfAvailable();
+        if (Objects.isNull(store)) {
+            log.warn("[web4j-shiro]-装配-容器里没有 SessionStore，会话认证不可用");
+            return null;
+        }
+
+        Web4jProperties.Session session = propertiesProvider
                 .getIfAvailable(Web4jProperties::new)
                 .getSession();
 
-        if (sessionProperties.notConfigured()) {
-            log.warn("[web4j-shiro]-装配-未配置 web4j.session.secret，会话认证不启用");
+        if (session.notConfigured()) {
+            log.warn("[web4j-shiro]-装配-未配置 {}，会话认证不可用", SESSION_SECRET);
             return null;
         }
 
         byte[] secret;
         try {
-            secret = Base64.getDecoder().decode(sessionProperties.getSecret());
+            secret = Base64.getDecoder().decode(session.getSecret());
         } catch (IllegalArgumentException e) {
-            throw new IllegalStateException("web4j.session.secret 不是合法的 Base64，请检查配置", e);
+            throw new IllegalStateException(SESSION_SECRET + " 不是合法的 Base64，请检查配置", e);
         }
 
         if (log.isDebugEnabled())
             log.debug("[web4j-shiro]-装配-会话认证已启用");
-        return new Web4jAuthenticator(sessionStore, secret);
+        return new Web4jAuthenticator(store, secret);
     }
 
     /**
-     * web4j 的 Shiro Realm。
+     * 授权器。
      *
-     * <p>官方的 {@code ShiroAutoConfiguration} 会收集容器里所有 {@code Realm} Bean
-     * 装进 {@code SecurityManager}，所以这里只管声明。
+     * <p><b>为什么必须自己提供</b>：Shiro 3 的 {@code ShiroWebAutoConfiguration} 有个
+     * {@code protected Authorizer authorizer()} 方法，但它没被注册成 Bean；而它的
+     * {@code securityManager} 却按名字 {@code getBean("authorizer")} 去取。结果是启动报
+     * {@code No bean named 'authorizer' available}。
      *
-     * @param authenticator 会话认证器，可为 {@code null}
-     * @return Realm；认证器不存在时为 {@code null}
+     * @param realms 容器里的 Realm，Shiro 自己收集
+     * @return 授权器
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public Authorizer authorizer(List<Realm> realms) {
+        ModularRealmAuthorizer authorizer = new ModularRealmAuthorizer();
+        authorizer.setRealms(realms);
+        return authorizer;
+    }
+
+    /**
+     * Realm。
+     *
+     * <p>不能用 {@code @ConditionalOnBean(Web4jAuthenticator.class)}：那个 Bean 定义在
+     * 同一个配置类里，{@code @ConditionalOnBean} 只看到"已注册"的定义，同类中后出现的
+     * {@code @Bean} 方法此刻还没注册——条件永远不满足，Realm 不注册，
+     * 于是 Shiro 报 {@code No bean of type Realm found}。
+     *
+     * @param authenticator 会话认证器
+     * @return Realm
      */
     @Bean
     @ConditionalOnMissingBean
     public Web4jShiroRealm web4jShiroRealm(Web4jAuthenticator authenticator) {
-        return Objects.isNull(authenticator) ? null : new Web4jShiroRealm(authenticator);
-    }
-
-    /**
-     * 用 web4j 凭证做 Shiro 认证的过滤器。
-     *
-     * <p>只注册成 Bean，<b>不挂到过滤器链上</b>——由 starter 把它塞进官方
-     * {@code ShiroFilterFactoryBean} 的 {@code filters}，路径规则仍由使用方在
-     * {@code filterChainDefinitionMap} 里决定。
-     *
-     * @param extractor 凭证提取器
-     * @return 认证过滤器
-     */
-    @Bean
-    @ConditionalOnMissingBean
-    public Web4jShiroFilter web4jShiroFilter(Web4jCredentialExtractor extractor) {
-        return new Web4jShiroFilter(extractor);
+        return new Web4jShiroRealm(
+                Objects.requireNonNull(authenticator,
+                        "没有 Web4jAuthenticator：请配置 " + SESSION_SECRET + " 并提供 SessionStore"));
     }
 }

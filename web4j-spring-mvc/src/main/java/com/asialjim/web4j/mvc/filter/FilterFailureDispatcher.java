@@ -61,6 +61,16 @@ public final class FilterFailureDispatcher {
         Objects.requireNonNull(request, "request 不能为空");
         Objects.requireNonNull(failure, "failure 不能为空");
 
+        // 已经在转发处理失败响应的过程中了——再转发一次会无限递归。
+        // 典型场景：安全框架的过滤链没有放行 FORWARD_PATH，转发落点又被拦，
+        // 又一次进到 EntryPoint / onAccessDenied，栈直接溢出。
+        // 这里只判"是不是第一次"（remember 只写一次），各 starter 仍然应该放行该路径。
+        if (Objects.nonNull(request.getAttribute(RequestPaths.ATTRIBUTE_ORIGINAL_PATH))) {
+            log.warn("[web4j-filter]-转发-跳过 已在转发中，请检查安全框架是否放行 {}",
+                    FilterFailureAttributes.FORWARD_PATH);
+            return false;
+        }
+
         request.setAttribute(FilterFailureAttributes.FAILURE, failure);
 
         // 转发前记下客户端真正访问的路径与方法，供 ExceptionAdvice / ResponseAdvice /

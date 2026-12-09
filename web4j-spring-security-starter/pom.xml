@@ -43,10 +43,15 @@
             <version>${project.version}</version>
         </dependency>
 
+        <!--
+          必须是 compile 不是 provided：starter 的语义是"引了我就能用"。
+          web4j-spring-security 里这两个依赖是 provided（库模块不强制），
+          由 starter 补齐——否则使用方引了 starter 却没有 Security 运行时，
+          @ConditionalOnClass(HttpSecurity.class) 不满足，整套自动配置静默失效。
+        -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
-            <scope>provided</scope>
         </dependency>
 
         <dependency>

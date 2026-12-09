@@ -17,16 +17,19 @@ package com.asialjim.web4j.shiro;
 
 import com.asialjim.web4j.exception.ExceptionMappingResolver;
 import com.asialjim.web4j.mvc.credential.Web4jCredentialExtractor;
+import com.asialjim.web4j.mvc.credential.Web4jSessionContext;
 import com.asialjim.web4j.mvc.filter.FilterFailureAttributes;
 import com.asialjim.web4j.mvc.filter.FilterFailureDispatcher;
+import com.asialjim.web4j.session.SessionErrorCode;
 import com.asialjim.web4j.session.SessionToken;
+import com.asialjim.web4j.session.Web4jSession;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.shiro.authc.AuthenticationException;
 import org.apache.shiro.authc.AuthenticationToken;
+import org.apache.shiro.subject.Subject;
 import org.apache.shiro.web.filter.authc.AuthenticatingFilter;
 
 import java.util.Objects;
@@ -124,17 +127,49 @@ public class Web4jShiroFilter extends AuthenticatingFilter {
     protected boolean isAccessAllowed(ServletRequest request,
                                       ServletResponse response,
                                       Object mappedValue) {
-        if (getSubject(request, response).isAuthenticated())
+
+        Subject subject = getSubject(request, response);
+
+        // 已经认证过（同一次请求里 Shiro 复用了 Subject）也要把会话放进请求作用域，
+        // 否则业务代码 Web4jSessionContext.require(request) 拿不到
+        if (subject.isAuthenticated()) {
+            publishSession(request, subject);
             return true;
+        }
 
         try {
-            return executeLogin(request, response);
+            boolean allowed = executeLogin(request, response);
+
+            if (allowed)
+                publishSession(request, getSubject(request, response));
+
+            return allowed;
         } catch (Throwable e) {
             // executeLogin 声明了 Exception，凭证提取阶段的意外错误也在这里兜住
             log.warn("[web4j-shiro]-认证-异常 message={}", e.getMessage());
             request.setAttribute(FilterFailureAttributes.FAILURE, e);
             return false;
         }
+    }
+
+
+    /**
+     * 把 Shiro 的 principal 放进请求作用域。
+     *
+     * <p>{@link Web4jShiroRealm} 把 {@code Web4jSession} 作为 principal 返回，
+     * 业务侧统一通过 {@code Web4jSessionContext} 取——不该因为底层用 Shiro
+     * 还是 Spring Security 而改写法。
+     *
+     * @param request 请求
+     * @param subject Shiro 主体
+     */
+    private static void publishSession(ServletRequest request, Subject subject) {
+        if (!(request instanceof HttpServletRequest httpRequest))
+            return;
+
+        Object principal = subject.getPrincipal();
+        if (principal instanceof Web4jSession session)
+            Web4jSessionContext.set(httpRequest, session);
     }
 
     /**
@@ -157,9 +192,11 @@ public class Web4jShiroFilter extends AuthenticatingFilter {
     @Override
     protected boolean onAccessDenied(ServletRequest request, ServletResponse response) {
         Object attribute = request.getAttribute(FilterFailureAttributes.FAILURE);
+        // 没有原始异常时不能抛 Shiro 的 AuthenticationException——它没有对应的
+        // ThrowableMapper，会被兜底成 500。用户只是没登录，应该是 401
         Throwable failure = attribute instanceof Throwable throwable
                 ? throwable
-                : new AuthenticationException("认证未通过");
+                : SessionErrorCode.LOGIN_REQUIRED.ex();
 
         if (log.isDebugEnabled())
             log.debug("[web4j-shiro]-认证-拒绝 path={} type={}",

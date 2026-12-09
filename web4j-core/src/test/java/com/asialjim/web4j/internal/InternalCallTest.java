@@ -45,10 +45,6 @@ class InternalCallTest {
         assertThat(InternalCallHeaders.RES_STATUS).startsWith("x-res-");
         assertThat(InternalCallHeaders.RES_CODE).startsWith("x-res-");
         assertThat(InternalCallHeaders.RES_MSG).startsWith("x-res-");
-        assertThat(InternalCallHeaders.RES_PAGE).startsWith("x-res-");
-        assertThat(InternalCallHeaders.RES_SIZE).startsWith("x-res-");
-        assertThat(InternalCallHeaders.RES_PAGES).startsWith("x-res-");
-        assertThat(InternalCallHeaders.RES_TOTAL).startsWith("x-res-");
     }
 
     @Test
@@ -57,9 +53,7 @@ class InternalCallTest {
         assertThat(java.util.Set.of(
                 InternalCallHeaders.KEY, InternalCallHeaders.SIGNATURE,
                 InternalCallHeaders.RES_STATUS, InternalCallHeaders.RES_CODE,
-                InternalCallHeaders.RES_MSG, InternalCallHeaders.RES_PAGE,
-                InternalCallHeaders.RES_SIZE, InternalCallHeaders.RES_PAGES,
-                InternalCallHeaders.RES_TOTAL)).hasSize(9);
+                InternalCallHeaders.RES_MSG)).hasSize(5);
     }
 
     @Test

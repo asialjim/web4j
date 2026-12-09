@@ -16,6 +16,7 @@
 package com.asialjim.web4j.security;
 
 import com.asialjim.web4j.mvc.credential.Web4jCredentialExtractor;
+import com.asialjim.web4j.mvc.credential.Web4jSessionContext;
 import com.asialjim.web4j.mvc.filter.FilterFailureAttributes;
 import com.asialjim.web4j.session.SessionToken;
 import com.asialjim.web4j.session.Web4jAuthenticator;
@@ -26,6 +27,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -90,7 +92,11 @@ public class Web4jAuthenticationFilter extends OncePerRequestFilter {
      */
     private void authenticate(HttpServletRequest request) {
         SessionToken credentials = this.extractor.extract(request);
-        if (Objects.isNull(credentials)) {
+
+        // 提取器的契约是"把能拿到的都拿出来"，实际实现永远返回对象、token 可能为 null。
+        // 只判对象非空等于没判——会走到 authenticate 抛 ILLEGAL_TOKEN，
+        // 而"没带凭证"应该报 LOGIN_REQUIRED
+        if (Objects.isNull(credentials) || !StringUtils.hasText(credentials.token())) {
             if (log.isDebugEnabled())
                 log.debug("[web4j-security]-认证-跳过 未取到凭证 path={}", request.getRequestURI());
             return;
@@ -100,6 +106,10 @@ public class Web4jAuthenticationFilter extends OncePerRequestFilter {
             Web4jSession session = this.authenticator.authenticate(credentials, !SAFE_METHODS.contains(request.getMethod().toUpperCase()));
 
             SecurityContextHolder.getContext().setAuthentication(Web4jAuthenticationToken.authenticated(session));
+
+            // 同时放进请求作用域：业务代码用 Web4jSessionContext.require(request)
+            // 取会话，不该因为底层换了安全框架就改写法。三条认证路径都往这里放
+            Web4jSessionContext.set(request, session);
 
             if (log.isDebugEnabled())
                 log.debug("[web4j-security]-认证-成功 userid={} path={}", session.getUserid(), request.getRequestURI());

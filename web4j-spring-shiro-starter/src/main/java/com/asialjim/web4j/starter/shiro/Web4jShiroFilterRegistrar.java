@@ -15,73 +15,130 @@
  */
 package com.asialjim.web4j.starter.shiro;
 
+import com.asialjim.web4j.mvc.config.Web4jProperties;
+import com.asialjim.web4j.mvc.credential.Web4jCredentialExtractor;
+import com.asialjim.web4j.mvc.filter.FilterFailureAttributes;
 import com.asialjim.web4j.shiro.Web4jShiroFilter;
 import jakarta.servlet.Filter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shiro.spring.web.ShiroFilterFactoryBean;
-import org.springframework.beans.factory.ObjectProvider;
+import org.apache.shiro.web.filter.mgt.FilterChainManager;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationContextAware;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
 /**
  * 把 {@link Web4jShiroFilter} 按名字注册进官方的 {@link ShiroFilterFactoryBean}。
  *
- * <p>为什么用 {@link BeanPostProcessor} 而不是直接 {@code @Bean}：
- * <ul>
- *   <li>官方 starter 已经声明了 {@code ShiroFilterFactoryBean}，再声明一个会冲突</li>
- *   <li>{@code filters} 必须在 {@code getObject()} 之前设置——那之后
- *       {@code FilterChainManager} 已经建好，改不动了</li>
- * </ul>
+ * <h2>为什么需要这个</h2>
  *
- * <p>{@code BeanPostProcessor} 的 {@code postProcessAfterInitialization} 正好在
- * "bean 初始化完成、尚未被使用"这个窗口里，是唯一能插进去的位置。
+ * <p>官方的 {@code ShiroFilterFactoryBean} 有个 {@code filters} 属性，是
+ * "名字 → Filter" 的池子。{@code filterChainDefinitionMap} 里写的
+ * {@code "/api/**": "web4j"} 引用的就是这个名字。它没有自动收集
+ * {@code Filter} Bean 的机制，所以得有人把我们的 filter 塞进去。
  *
- * <p>用 {@link ObjectProvider} 延迟取 {@link Web4jShiroFilter}：{@code BeanPostProcessor}
- * 初始化得很早，直接注入会导致它依赖的 Bean 被提前创建，破坏自动配置的顺序保证。
+ * <h2>时机：{@code afterSingletonsInstantiated}</h2>
+ *
+ * <p>必须在 {@code ShiroFilterFactoryBean.getObject()} 之前设置——
+ * 那之后 {@link FilterChainManager} 就冻结了。同时不能太早。
+ *
+ * <p><b>曾经用 {@code BeanPostProcessor}，启动失败。</b>
+ * BPP 创建得极早，构造它时会把 {@code ShiroAnnotationProcessorAutoConfiguration}
+ * → {@code AuthorizationAttributeSourceAdvisor} → {@code SecurityManager}
+ * → {@code missingRealm} 整条链提前拉起来，而那时
+ * {@code Web4jShiroAutoConfiguration} 的 Realm 还没注册，
+ * Shiro 直接报 "No bean of type Realm found"。
+ *
+ * <p>{@link SmartInitializingSingleton} 在所有单例实例化之后、Web 容器启动之前执行，
+ * 两个约束都满足。
  *
  * @author <a href="mailto:asialjim@hotmail.com">Asial Jim</a>
  */
 @Slf4j
-public class Web4jShiroFilterRegistrar implements BeanPostProcessor {
+public class Web4jShiroFilterRegistrar implements BeanPostProcessor, ApplicationContextAware {
 
-    private final ObjectProvider<Web4jShiroFilter> filterProvider;
-    private final Web4jShiroStarterProperties properties;
+    private ApplicationContext applicationContext;
 
-    /**
-     * @param filterProvider web4j 认证过滤器
-     * @param properties     配置
-     */
-    public Web4jShiroFilterRegistrar(ObjectProvider<Web4jShiroFilter> filterProvider,
-                                     Web4jShiroStarterProperties properties) {
-        this.filterProvider = Objects.requireNonNull(filterProvider, "filterProvider 不能为空");
-        this.properties = Objects.requireNonNull(properties, "properties 不能为空");
+    @Override
+    public void setApplicationContext(ApplicationContext applicationContext) {
+        this.applicationContext = applicationContext;
     }
 
     @Override
-    public Object postProcessAfterInitialization(@SuppressWarnings("NullableProblems") Object bean,
-                                                 @SuppressWarnings("NullableProblems") String beanName) {
-
+    public Object postProcessAfterInitialization(Object bean, String beanName) {
         if (!(bean instanceof ShiroFilterFactoryBean factory))
             return bean;
 
-        Web4jShiroFilter filter = this.filterProvider.getIfAvailable();
-        if (Objects.isNull(filter)) {
-            log.warn("[web4j-starter]-注册-Web4jShiroFilter 不存在，认证过滤器未挂载");
-            return bean;
-        }
+        // 就地 new，不注册成 Bean：ShiroFilterFactoryBean 会收集所有 Filter Bean，
+        // 而 Web4jShiroFilter 需要 SecurityManager——它由这个工厂注入，形成循环
+        Web4jShiroFilter filter = new Web4jShiroFilter(
+                this.applicationContext.getBean(Web4jCredentialExtractor.class));
 
         Map<String, Filter> existing = factory.getFilters();
-        Map<String, Filter> merged = existing == null ? new HashMap<>() : new HashMap<>(existing);
+        Map<String, Filter> merged = Objects.isNull(existing) ? new HashMap<>() : new HashMap<>(existing);
         merged.put(Web4jShiroFilter.NAME, filter);
         factory.setFilters(merged);
 
         if (log.isDebugEnabled())
             log.debug("[web4j-starter]-注册-认证过滤器 名称={} 已有过滤器={}",
-                    Web4jShiroFilter.NAME, existing == null ? 0 : existing.size());
+                    Web4jShiroFilter.NAME, Objects.isNull(existing) ? 0 : existing.size());
+
+        // 过滤链也必须在这里写：ShiroFilterFactoryBean.getObject() 会构建
+        // FilterChainManager 并冻结，之后 setFilterChainDefinitionMap 无效。
+        // InitializingBean 的时机晚于 FilterRegistrationBean 取 getObject()，实测不生效
+        Web4jShiroStarterProperties properties =
+                this.applicationContext.getBean(Web4jShiroStarterProperties.class);
+        Map<String, String> chain = buildChain(properties, factory.getFilterChainDefinitionMap());
+        if (!chain.isEmpty()) {
+            factory.setFilterChainDefinitionMap(chain);
+            if (log.isDebugEnabled())
+                log.debug("[web4j-starter]-注册-过滤链 {} 条：{}", chain.size(), chain);
+        }
 
         return bean;
+    }
+
+    /**
+     * 把两处配置合成一条过滤器链。
+     *
+     * @param properties starter 配置
+     * @return 过滤器链
+     */
+    private Map<String, String> buildChain(Web4jShiroStarterProperties properties,
+                                           Map<String, String> existing) {
+
+        // 三份来源，优先级从高到低：
+        // 1. 使用方在 web4j.shiro.filter-chain 里显式配的
+        // 2. 工厂上已有的（使用方在别处 setFilterChainDefinitionMap 过）
+        // 3. web4j.access.permit-all 推导出的 anon + /** 兜底
+        Map<String, String> chain = new LinkedHashMap<>(properties.getFilterChain());
+
+        chain.putIfAbsent(FilterFailureAttributes.FORWARD_PATH, "anon");
+
+        Web4jProperties web4jProperties = this.applicationContext.getBean(Web4jProperties.class);
+        for (String path : web4jProperties.getAccess().getPermitAll())
+            chain.putIfAbsent(path, "anon");
+
+        if (Objects.nonNull(existing)) {
+            // /** 例外：ShiroFilterFactoryBean 在没人配置时自带一条 /**=authc，
+            // 那是"未登录就跳登录页"的默认行为。原样保留的话它会压过我们推导出来的
+            // anon 规则（Shiro 先匹配先赢，/** 会吃掉一切），结果是所有请求 302。
+            // 所以 / 之外的照搬，/** 交给下面的兜底逻辑决定
+            existing.forEach((path, filterName) -> {
+                if (!"/**".equals(path))
+                    chain.putIfAbsent(path, filterName);
+            });
+        }
+
+        // 兜底：使用方没显式配 /** 时用 web4j（不是 Shiro 的 authc——那个走表单登录，
+        // 和我们用令牌凭证的体系对不上）
+        chain.putIfAbsent("/**", Web4jShiroFilter.NAME);
+
+        return chain;
     }
 }

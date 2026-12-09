@@ -16,6 +16,7 @@
 package com.asialjim.web4j.starter.security;
 
 import com.asialjim.web4j.mvc.config.Web4jProperties;
+import com.asialjim.web4j.mvc.filter.FilterFailureAttributes;
 import com.asialjim.web4j.security.Web4jAuthenticationFilter;
 import com.asialjim.web4j.security.Web4jSecurityCustomizer;
 import lombok.extern.slf4j.Slf4j;
@@ -100,6 +101,10 @@ public class Web4jSecurityStarterAutoConfiguration {
                         .authenticationEntryPoint(entryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(auth -> {
+                    // 失败响应的转发落点必须无条件放行：EntryPoint 会 forward 到它，
+                    // 落点又被拦的话又会进 EntryPoint，StackOverflowError
+                    auth.requestMatchers(FilterFailureAttributes.FORWARD_PATH).permitAll();
+
                     if (!permitAll.isEmpty())
                         auth.requestMatchers(permitAll.toArray(String[]::new)).permitAll();
 

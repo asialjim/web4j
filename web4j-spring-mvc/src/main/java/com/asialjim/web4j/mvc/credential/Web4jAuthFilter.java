@@ -154,6 +154,10 @@ public class Web4jAuthFilter extends OncePerRequestFilter {
     private boolean requiresSession(HttpServletRequest request) {
         String path = request.getRequestURI();
 
+        // 失败响应的转发落点永远放行——它是内部路径，拦下来就是死循环
+        if (FilterFailureAttributes.FORWARD_PATH.equals(path))
+            return false;
+
         for (String pattern : this.permitAll) {
             if (this.pathMatcher.match(pattern, path))
                 return false;

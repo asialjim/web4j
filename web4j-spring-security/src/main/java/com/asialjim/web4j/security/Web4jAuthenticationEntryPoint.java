@@ -17,6 +17,7 @@ package com.asialjim.web4j.security;
 
 import com.asialjim.web4j.mvc.filter.FilterFailureAttributes;
 import com.asialjim.web4j.mvc.filter.FilterFailureDispatcher;
+import com.asialjim.web4j.session.SessionErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -70,6 +71,9 @@ public class Web4jAuthenticationEntryPoint implements AuthenticationEntryPoint {
         Object attribute = request.getAttribute(FilterFailureAttributes.FAILURE);
         if (attribute instanceof Throwable throwable)
             return throwable;
-        return authException;
+
+        // 没有原始异常时不能直接抛框架的 AuthenticationException——
+        // 它没有对应的 ThrowableMapper，会被兜底成 500。用户只是没登录，应该是 401
+        return SessionErrorCode.LOGIN_REQUIRED.ex();
     }
 }

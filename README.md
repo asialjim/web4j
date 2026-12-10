@@ -1,228 +1,287 @@
 # web4j
 
-把 [standard4j](../standard4j) 的 `Result` / `ResCode` / 异常体系落到 Web 层，
-并提供一整套**微服务内部调用**的约定。
+> 把 Web 层反复重写的那部分做成约定：**统一响应包装**、**异常到错误码的映射**、**无状态会话令牌**、**服务间内部调用签名**、**声明式 HTTP 客户端**。
 
-面向 Spring Boot 4 / Spring Framework 7 / JDK 17+。
+Spring Boot 项目里，这些东西每个项目都要写一遍，且每次都略有不同——响应体字段名不一样、异常处理漏几个类型、内部调用签名各写一套。`web4j` 把它们固定下来。
 
-## 解决什么问题
+**不绑定安全框架**：Spring Security 和 Shiro 都能用，也可以都不用。
 
-| 痛点 | web4j 的做法 |
+---
+
+## 它解决什么问题
+
+| 你本来会这么干 | 问题 |
 |---|---|
-| 每个 Controller 自己拼 `Result` | `ResponseAdvice` 统一包装，三套机制可以跳过 |
-| 异常各自处理，前端拿到的格式五花八门 | `ExceptionMappingResolver` + `ThrowableMapper` SPI，8 个内置映射 |
-| 服务间调用要额外约定错误格式 | 内部调用固定 HTTP 200 + `x-res-*` 头，业务失败不当成传输故障 |
-| 换安全框架要改业务代码 | 三条认证路径（自建 / Security / Shiro）都往 `Web4jSessionContext` 放会话 |
-| 声明式 HTTP 客户端要手工装配 | `@HttpExchange` + `Web4jClientRegistrar` 自动扫描注册 |
+| 每个 Controller 手动 `return Result.ok(data)` | 漏一个就返回裸对象，前端解析失败 |
+| `@ExceptionHandler` 写十几种异常 | 新增异常类型时忘了加，落到默认 500 且泄露堆栈 |
+| 自己写 Session 表 + Redis 存储 | 每次都要处理 TTL、并发、CSRF |
+| 服务间调用直接传 token | 内部接口暴露在公网时无防护 |
+| `RestTemplate` 手写 URL 拼接 | 地址变化要改代码，没有类型检查 |
 
-## 模块
+---
 
-```text
-web4j-core                      纯逻辑：Result 包装、异常映射 SPI、会话令牌、内部调用常量
-web4j-spring-mvc                Web 层：ResponseAdvice / ExceptionAdvice / Web4jAuthFilter / Web4jProperties
-web4j-spring-security           Spring Security 适配：Filter / Token / EntryPoint / Handler
-web4j-spring-shiro              Shiro 适配：Realm / Filter
-web4j-spring-client             HTTP 客户端抽象：HttpExchangeAdapterFactory SPI + 扫描注册
-web4j-spring-client-restclient  RestClient 实现
-web4j-spring-client-webclient   WebClient 实现
-web4j-spring-mvc-starter        装配 web4j-spring-mvc
-web4j-spring-security-starter   装配 web4j-spring-security
-web4j-spring-shiro-starter      装配 web4j-spring-shiro
+## 特性
+
+**统一响应包装** — `@RestController` 的返回值自动包成 `standard4j` 的 `Result<T>`，三种跳过机制应对特殊情况
+
+**异常映射体系** — `Throwable` 按类型分级映射到 `ResCode`，`VirtualMachineError` 单独处理（不能吞）
+
+**无状态会话令牌** — `SessionToken` 是 HMAC 签名的自包含凭证，服务端只存 session 数据不存令牌
+
+**CSRF 双令牌** — 会话令牌 + CSRF 令牌分离，写操作校验后者
+
+**内部调用签名** — 服务间调用带 HMAC 签名头，内部接口可拒绝无签名的请求
+
+**声明式 HTTP 客户端** — `@MicroServiceClient` 接口自动生成实现，RestClient / WebClient 两套适配
+
+**三套安全集成** — 只用 MVC、Spring Security、Shiro，任选
+
+---
+
+## 安装
+
+```xml
+<!-- 只要响应包装和异常处理 -->
+<dependency>
+    <groupId>com.asialjim</groupId>
+    <artifactId>web4j-spring-mvc-starter</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+</dependency>
+
+<!-- 加 Spring Security -->
+<dependency>
+    <groupId>com.asialjim</groupId>
+    <artifactId>web4j-spring-security-starter</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+</dependency>
+
+<!-- 或加 Shiro -->
+<dependency>
+    <groupId>com.asialjim</groupId>
+    <artifactId>web4j-spring-shiro-starter</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+</dependency>
 ```
 
-**依赖方向**：只有 `web4j-core` 被所有模块依赖，它自己不依赖任何 Web / Spring Boot 组件。
+三个 starter 互斥，选一个。都不引也能用 `web4j-spring-mvc`（不用 starter 自动配置）。
+
+---
 
 ## 快速开始
 
-### 1. 只引 MVC（不引安全框架）
-
-```xml
-<dependency>
-    <groupId>com.asialjim.web4j</groupId>
-    <artifactId>web4j-spring-mvc-starter</artifactId>
-</dependency>
-```
+### 场景一：只要响应包装
 
 ```java
 @RestController
-public class DemoController {
+public class UserController {
 
-    @GetMapping("/hello")
-    public String hello() {
-        return "hi";                    // 自动包装成 Result
-    }
-
-    @GetMapping("/me")
-    public Result<Map<String, Object>> me(HttpServletRequest request) {
-        Web4jSession session = Web4jSessionContext.require(request);   // 没登录抛 401
-        return Result.ok(Map.of("userid", session.getUserid()));
+    @GetMapping("/users/{id}")
+    public User get(@PathVariable Long id) {
+        return userService.findById(id);         // 返回裸对象
     }
 }
 ```
 
-### 2. 引 Spring Security
+实际响应：
 
-```xml
-<dependency>
-    <groupId>com.asialjim.web4j</groupId>
-    <artifactId>web4j-spring-security-starter</artifactId>
-</dependency>
+```json
+{ "success": true, "status": 200, "code": "0", "message": "OK", "data": { "id": 1 } }
 ```
 
-starter 会自动生成 `SecurityFilterChain`：STATELESS、CSRF 关闭（由 `SessionTokenUtil` 负责）、
-`web4j.access.permit-all` 之外一律需要登录。
+**Controller 不用改。** `ResponseAdvice` 自动包装 `@RestController` 的返回值。
 
-想加自己的 Filter：
+### 跳过包装
+
+三种方式，按粒度从细到粗：
 
 ```java
-@Bean
-public Web4jSecurityCustomizer auditFilterCustomizer(MyAuditFilter auditFilter) {
-    return http -> http.addFilterAfter(auditFilter, BearerTokenAuthenticationFilter.class);
-}
+// ① 方法级：只跳过这一个方法
+@IgnoreWrapResult
+@GetMapping("/health")
+public String health() { return "ok"; }
+
+// ② 返回类型级：返回值本身就是 Result 时自动跳过
+@GetMapping("/users")
+public Result<List<User>> list() { return Result.ok(users); }
+
+// ③ 响应头级：已设置的 Content-Type 不适配时跳过
+//    （文件下载、SSE 流等）
 ```
 
-### 3. 引 Shiro
+### 场景二：异常自动映射
 
-```xml
-<dependency>
-    <groupId>com.asialjim.web4j</groupId>
-    <artifactId>web4j-spring-shiro-starter</artifactId>
-</dependency>
+```java
+// 业务代码照常抛
+throw OrderErrorCode.ORDER_NOT_FOUND.ex();
 ```
 
-基于官方 `shiro-spring-boot-web-starter`，web4j 只补 `Realm` 和 `Filter`。
+响应：
 
-## 配置
+```json
+{ "success": false, "status": 404, "code": "B0101", "message": "订单不存在", "data": null }
+```
+
+映射规则（`standard4j` 的异常体系）：
+
+```text
+BusinessException   →  按自身的 ResCode（status 取自 getStatus()）
+SystemException     →  按自身的 ResCode（通常 500）
+VirtualMachineError →  单独处理，不吞（OOM、StackOverflow）
+其它 Throwable      →  500，不泄露内部信息
+```
+
+**`VirtualMachineError` 单独处理**是因为 `OutOfMemoryError` / `StackOverflowError` 表示 JVM 已经不可信，不能按普通异常包装成 500 继续跑。
+
+### 场景三：加 Spring Security
 
 ```yaml
 web4j:
-  internal:
-    # 内部调用签名的共享密钥（Base64）。空 = 关闭内部调用识别
-    secret: ${WEB4J_INTERNAL_SECRET:}
-    max-age-seconds: 30
-
-  session:
-    # 会话凭证签名密钥（Base64，至少 16 字节）。空 = 不启用会话认证
-    secret: ${WEB4J_SESSION_SECRET:}
-    token-key: x-web4j-token
-    csrf-key: x-web4j-csrf
-
-  access:
-    # 无需登录的路径。名单外的全部需要登录——没有第三档
-    permit-all: [ /login, /health, /actuator/** ]
-    # 凭证来源，只影响基础认证（Web4jAuthFilter）
-    source: header          # header / cookie
-```
-
-**`web4j.session.secret` 与 `web4j.internal.secret` 必须从外部注入**，不要写进代码库。
-`demo4j` 里为方便直接跑起来硬编码了，生产环境不要照抄。
-
-## 需要你自己提供的东西
-
-### `SessionStore`
-
-web4j 不提供 `SessionStore` 的实现——"会话存哪"是部署决定。没有它，会话认证不会启用
-（启动日志会 warn）。
-
-`demo4j/web4j-demo/web4j-demo-common` 里有一个 Redis 版参考实现。
-
-```java
-@Bean
-SessionStore<Web4jSession> sessionStore(StringRedisTemplate redis) {
-    return new RedisSessionStore(redis, Duration.ofMinutes(30));
-}
-```
-
-## 内部调用协议
-
-微服务之间调用时，服务端**固定返回 HTTP 200**，真实状态码与业务码放进 `x-res-*` 头。
-目的是让容器、网关、Sidecar 的"非 2xx 即故障"判断不误伤业务失败。
-
-```text
-x-res-status   真实状态码
-x-res-code     业务码
-x-res-msg      错误消息（Base64，中文和换行不能直接进 HTTP 头）
-```
-
-请求侧带 `x-internal-key` + `x-internal-sig`，签名内容是 `key + "\n" + method + "\n" + path`——
-绑定 method 和 path 是为了让泄露的凭证无法被拿去调用别的接口。
-
-**分页信息不进响应头**。分页是业务语义，应该由返回类型显式表达
-（`Result<List<T>>` 或你自己的 `Page<T>`），而不是让框架从 `List` 自动包装。
-
-## 声明式客户端
-
-```java
-// 微服务客户端：走负载均衡 + 内部调用签名
-@MicroServiceClient("order-service")
-@HttpExchange("/api/order")
-public interface OrderClient {
-    @GetExchange("/{id}")
-    Result<Order> findById(@PathVariable("id") Long id);
-}
-
-// 普通客户端：直连，不签名
-@HttpExchange(url = "${services.wechat.url}")
-public interface WechatClient {
-    @GetExchange("/cgi-bin/token")
-    Result<TokenRes> token(@RequestParam("appid") String appid);
-}
+  security:
+    session:
+      secret: <至少 16 字节>
+      max-age-seconds: 1800
 ```
 
 ```java
 @Configuration
-@EnableWeb4jClients(basePackages = "com.example.api.client")
-public class ClientConfig {}
-```
-
-`@MicroServiceClient` 需要 classpath 上有 Spring Cloud LoadBalancer
-（`spring-cloud-starter-loadbalancer`）。普通客户端不需要。
-
-`@HttpExchange(url = "${...}")` 里的占位符由 `PlaceholderResolvingUriBuilderFactory`
-在 URI 展开前解析——Spring 自己不会处理 `${}`，直接写会当成模板变量报
-`Map has no value for 'xxx'`。
-
-## 响应包装：默认全包，命中这些就跳过
-
-1. 标了 `@IgnoreWrapResult`（类或方法）
-2. 返回值已经是 `Result`——避免双层包装
-3. `ResponseEntity`——自带状态码与响应头
-4. `StreamingResponseBody` / `ResponseBodyEmitter`——流式响应
-5. `@Async` 方法——返回值在别的线程里产出
-6. `produces = text/event-stream`——SSE 长连接
-7. 转换器是二进制 / 图片 / Protobuf / XML 源——响应体不是 JSON，包不进 `Result`
-
-判定全部集中在 `ResponseAdvice.supports()`，`beforeBodyWrite` 只负责执行。
-
-## 异常映射
-
-`ThrowableMapper<T>` 是 SPI，`ExceptionMappingResolver` 按"先精确类型、再沿父类向上"查找。
-
-```java
-@Component
-public class MyExceptionMapper implements ThrowableMapper<MyException> {
-
-    @Override
-    public Class<MyException> throwClass() {
-        return MyException.class;
-    }
-
-    @Override
-    public <R> ExceptionMapping<R> doMapping(MyException ex) {
-        return new ExceptionMapping<>(409, Result.fail(MyResCode.CONFLICT, ex.getMessage()));
+public class SecurityConfig {
+    @Bean
+    SecurityFilterChain chain(HttpSecurity http) throws Exception {
+        http.authorizeHttpRequests(auth -> auth
+                .requestMatchers("/public/**").permitAll()
+                .anyRequest().authenticated());
+        return http.build();
     }
 }
 ```
 
-order 三档：`CUSTOM_ORDER = 0`（使用方，默认）/ `BUILT_IN_ORDER = MAX - 1`（内置）/
-`FALLBACK_ORDER = MAX`（兜底）。注册同类型策略自动优先，不需要 `@Primary`。
+`Web4jAuthenticationFilter` 从请求头读令牌、验签、加载会话，然后塞进 `SecurityContext`。
 
-## 开发
+### 场景四：声明式客户端
 
-```bash
-mvn -Dmaven.repo.local=<可写仓库> clean test
+```java
+@MicroServiceClient("order-service")
+public interface OrderClient {
+
+    @GetExchange("/orders/{id}")
+    Result<Order> findById(@PathVariable Long id);
+}
 ```
 
-本机 `~/.m2` 是只读的，构建时必须指定一个可写的本地仓库。
+```java
+@EnableWeb4jClients
+@SpringBootApplication
+public class App { }
+```
 
-完整的可运行示例见 [demo4j](../demo4j)。
+调用时自动：
+
+- 拼接服务地址（从配置读）
+- 加内部调用签名头
+- 解包 `Result<T>`（`success=false` 时抛异常）
+
+### 场景五：只用 Shiro
+
+```xml
+<dependency>
+    <groupId>com.asialjim</groupId>
+    <artifactId>web4j-spring-shiro-starter</artifactId>
+</dependency>
+```
+
+`Web4jShiroRealm` 直接可用——它调 `Web4jAuthenticator` 完成令牌验证和会话加载。
+
+---
+
+## 模块
+
+| 模块 | 内容 |
+|---|---|
+| `web4j-core` | 异常映射体系、`SessionStore` 契约、令牌工具、`PageQuery`、内部调用常量 |
+| `web4j-spring-mvc` | `ResponseAdvice`、`ExceptionAdvice`、`Web4jAuthFilter`、`LogFilter` |
+| `web4j-spring-mvc-starter` | MVC 自动配置 |
+| `web4j-spring-security` | `SecurityFilterChain` 集成、`AuthenticationFilter` |
+| `web4j-spring-security-starter` | Security 自动配置 |
+| `web4j-spring-shiro` | `Realm`、`Filter` |
+| `web4j-spring-shiro-starter` | Shiro 自动配置 |
+| `web4j-spring-client` | 声明式客户端注册、内部调用签名 |
+| `web4j-spring-client-restclient` | `RestClient` 适配 |
+| `web4j-spring-client-webclient` | `WebClient` 适配 |
+
+---
+
+## 需要你提供
+
+### `SessionStore`
+
+```java
+public interface SessionStore<S extends Web4jSession> {
+    Duration ttl();
+    S put(S session);
+    S get(String sessionId);
+    void remove(String sessionId);
+    Set<String> putUserSessions(String userid, Set<String> sessionIds);
+    Set<String> getUserSessions(String userid);
+    void removeUserSessions(String userid);
+}
+```
+
+**为什么库不自带实现**：会话存哪是部署决策。
+
+- Redis（主流，多实例共享）
+- 数据库（审计要求）
+- 本地 Map（单机，重启丢失）
+- 混合（本地 + Redis 两级）
+
+`web4j` 只定义契约和 `Web4jAuthenticator` 的调用逻辑，存储实现由你提供。
+
+### 密钥
+
+```yaml
+web4j:
+  security:
+    session:
+      secret: <至少 16 字节>
+```
+
+用于签发会话令牌和 CSRF 令牌。**不提供默认值，缺失启动失败。**
+
+---
+
+## 设计取向
+
+**不绑定安全框架。** `web4j-core` 里没有 Spring Security 的类型。MVC 层只做"从请求里取凭证"，至于凭证怎么验证、怎么放进上下文，由 Security 或 Shiro 适配层决定。
+
+**失败要显式。** 密钥长度不够、`SessionStore` 为空、令牌被篡改——全部抛异常，不降级到"不验签"或"用默认密钥"。
+
+**内部调用是独立通道。** 服务间调用的签名和用户令牌是两套机制。内部接口可以配置成"只接受签名请求"，这样即使暴露在公网也挡得住。
+
+**响应包装默认开启。** 因为"忘一次就出错"的概率远高于"多包了一次"的代价。需要不包时必须显式声明——这样代码能自解释。
+
+---
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 总体架构、模块分层、技术选型、数据流 |
+| [docs/MVC.md](docs/MVC.md) | 响应包装、异常映射、过滤链、`PageQuery` |
+| [docs/SESSION.md](docs/SESSION.md) | 会话令牌、CSRF、`SessionStore` 契约 |
+| [docs/SECURITY.md](docs/SECURITY.md) | Spring Security 集成 |
+| [docs/SHIRO.md](docs/SHIRO.md) | Shiro 集成 |
+| [docs/CLIENT.md](docs/CLIENT.md) | 声明式客户端与内部调用协议 |
+| [docs/DESIGN.md](docs/DESIGN.md) | 设计决策与取舍 |
+
+---
+
+## 构建
+
+```bash
+mvn test
+```
+
+---
+
+## License
+
+Apache License 2.0 — 见 [LICENSE](LICENSE)

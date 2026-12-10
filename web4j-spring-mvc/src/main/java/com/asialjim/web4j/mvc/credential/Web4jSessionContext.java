@@ -18,6 +18,9 @@ package com.asialjim.web4j.mvc.credential;
 import com.asialjim.web4j.session.SessionErrorCode;
 import com.asialjim.web4j.session.Web4jSession;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.Objects;
 
@@ -68,6 +71,15 @@ public final class Web4jSessionContext {
         Object value = request.getAttribute(ATTRIBUTE);
         return value instanceof Web4jSession session ? session : null;
     }
+
+    public static Web4jSession get() {
+        RequestAttributes requestAttributes = RequestContextHolder.getRequestAttributes();
+        if (!(requestAttributes instanceof ServletRequestAttributes attributes))
+            return null;
+
+        HttpServletRequest request = attributes.getRequest();
+        return get(request);
+   }
 
     /**
      * 取会话，没有就抛 {@link SessionErrorCode#LOGIN_REQUIRED}。

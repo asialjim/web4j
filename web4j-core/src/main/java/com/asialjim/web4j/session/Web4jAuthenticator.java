@@ -194,6 +194,12 @@ public class Web4jAuthenticator {
 
     public void logout(SessionToken sessionToken) {
         Web4jSession session = this.authenticate(sessionToken);
+        logout(session);
+    }
+
+    public void logout(Web4jSession session) {
+        if (Objects.isNull(session))
+            return;
         this.sessionStore.remove(session.getId());
         String userid = session.getUserid();
         Set<String> sessionIds = this.sessionStore.getUserSessions(userid);

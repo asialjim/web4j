@@ -16,8 +16,6 @@
 package com.asialjim.web4j.session;
 
 import com.asialjim.standard4j.exception.ResCode;
-import lombok.AllArgsConstructor;
-import lombok.Getter;
 
 /**
  * 会话与认证相关的错误码。
@@ -54,8 +52,6 @@ import lombok.Getter;
  *
  * @author <a href="mailto:asialjim@hotmail.com">Asial Jim</a>
  */
-@Getter
-@AllArgsConstructor
 public enum SessionErrorCode implements ResCode {
 
     /**
@@ -97,4 +93,25 @@ public enum SessionErrorCode implements ResCode {
      * HTTP 语义状态码。
      */
     private final int status;
+
+    SessionErrorCode(String code, String label, int status) {
+        this.code = code;
+        this.label = label;
+        this.status = status;
+    }
+
+    @Override
+    public int getStatus() {
+        return this.status;
+    }
+
+    @Override
+    public String getCode() {
+        return this.code;
+    }
+
+    @Override
+    public String getLabel() {
+        return this.label;
+    }
 }

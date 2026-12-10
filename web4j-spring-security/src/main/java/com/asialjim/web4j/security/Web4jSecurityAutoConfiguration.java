@@ -26,11 +26,15 @@ import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
 
 import java.util.Base64;
+import java.util.List;
 
 /**
  * Spring Security 侧的自动装配。
@@ -133,18 +137,77 @@ public class Web4jSecurityAutoConfiguration {
     }
 
     /**
-     * 认证 Filter。
+     * 令牌认证的 {@link AuthenticationProvider}。
      *
-     * @param authenticator 会话认证器，可为 {@code null}
-     * @param extractor     凭证提取器
-     * @return Filter；认证器不存在时为 {@code null}
+     * <h2>为什么必须有这个 Bean</h2>
+     *
+     * <p>它是 Web 层认证接入 Spring Security 体系的<b>唯一正确入口</b>：
+     * <ul>
+     *   <li>认证逻辑落在 {@code authenticate(Authentication)} 里，由
+     *       {@code ProviderManager} 调度——将来要加"用户名密码登录"只需再注册一个
+     *       {@code DaoAuthenticationProvider}，两者自动并存</li>
+     *   <li>它的存在让 {@code UserDetailsServiceAutoConfiguration} 的条件不满足，
+     *       Spring Boot 不会再建那个用不上的内存用户，启动日志里的
+     *       {@code Using generated security password: ...} 自然消失</li>
+     * </ul>
+     *
+     * <p>{@code AuthenticationManager} 无需自己声明——Spring Security 检测到有
+     * {@code AuthenticationProvider} Bean 时会自动装配一个 {@code ProviderManager}。
+     *
+     * @param authenticator 会话认证器
+     * @return Provider
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public Web4jAuthenticationProvider web4jAuthenticationProvider(Web4jAuthenticator authenticator) {
+        if (log.isDebugEnabled())
+            log.debug("[web4j-security]-装配-令牌认证 Provider 已注册");
+        return new Web4jAuthenticationProvider(authenticator);
+    }
+
+    /**
+     * 认证管理器。
+     *
+     * <h2>为什么自己声明而不是靠 Spring Security 自动装配</h2>
+     *
+     * <p>Spring Security 的 {@code AuthenticationManager} 由 {@code AuthenticationConfiguration}
+     * 在 {@code @EnableWebSecurity} 生效后才创建。本模块只提供
+     * {@code SecurityFilterChain} 的 {@code @Bean}，没有开启 {@code @EnableWebSecurity}，
+     * 所以容器里没有这个 Bean——直接注入会启动失败。
+     *
+     * <p>显式建一个 {@link ProviderManager} 更可控：它遍历容器里所有
+     * {@link AuthenticationProvider}，谁 {@code supports()} 谁处理。
+     *
+     * <p>用 {@code ObjectProvider} 延迟取而非直接注入 {@code List}：后者会与
+     * {@code Web4jAuthenticationProvider} 形成构造期依赖，而 Provider 本身
+     * 不需要 AuthenticationManager，延迟获取把这种可能的环解开。
+     *
+     * @param providers 容器里所有认证 Provider（含本模块注册的令牌 Provider，
+     *                  以及使用方自己加的，如 {@code DaoAuthenticationProvider}）
+     * @return 认证管理器
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AuthenticationManager web4jAuthenticationManager(ObjectProvider<AuthenticationProvider> providers) {
+        List<AuthenticationProvider> list = providers.orderedStream().toList();
+        if (log.isDebugEnabled())
+            log.debug("[web4j-security]-装配-认证管理器 Provider 数量={}", list.size());
+        return new ProviderManager(list);
+    }
+
+    /**
+     * 认证 Filter —— 提取凭证后交给 {@link AuthenticationManager}。
+     *
+     * @param authenticationManager Spring Security 装配的认证管理器
+     * @param extractor             凭证提取器
+     * @return Filter
      */
     @Bean
     @ConditionalOnMissingBean
     public Web4jAuthenticationFilter web4jAuthenticationFilter(
-            Web4jAuthenticator authenticator,
+            AuthenticationManager authenticationManager,
             Web4jCredentialExtractor extractor) {
-        return new Web4jAuthenticationFilter(authenticator, extractor);
+        return new Web4jAuthenticationFilter(authenticationManager, extractor);
     }
 
     /**

@@ -56,23 +56,43 @@ public class Web4jAuthenticationToken extends AbstractAuthenticationToken {
      */
     private final SessionToken credentials;
 
+    /**
+     * 是否校验 CSRF。由请求方法决定（写方法要校验），Filter 算好后带进来。
+     *
+     * <p>放在 token 而不是 provider 里，因为 provider 只看得到 Authentication 对象，
+     * 看不到 HttpServletRequest。
+     */
+    private final boolean verifyCsrf;
+
     private Web4jAuthenticationToken(Web4jSession session,
                                      SessionToken credentials,
-                                     Collection<? extends GrantedAuthority> authorities) {
+                                     Collection<? extends GrantedAuthority> authorities,
+                                     boolean verifyCsrf) {
         super(authorities);
         this.session = session;
         this.credentials = credentials;
+        this.verifyCsrf = verifyCsrf;
     }
 
     /**
-     * 构造未认证的令牌。
+     * 未认证态 —— 携带凭证，等待 {@code AuthenticationProvider} 处理。
      *
-     * @param credentials 待校验的凭证
-     * @return 未认证令牌
+     * @param credentials 从请求里提取出的令牌
+     * @param verifyCsrf  是否校验 CSRF。写方法（POST/PUT/DELETE）应传 {@code true}
+     */
+    public static Web4jAuthenticationToken unauthenticated(SessionToken credentials, boolean verifyCsrf) {
+        Objects.requireNonNull(credentials, "credentials 不能为空");
+        return new Web4jAuthenticationToken(null, credentials, null, verifyCsrf);
+    }
+
+    /**
+     * 未认证态，默认不校验 CSRF。
+     *
+     * <p>保留这个重载是为了兼容既有调用方；新代码应该显式传 {@code verifyCsrf}——
+     * 少写一个 {@code true} 就意味着写操作跳过了 CSRF 校验。
      */
     public static Web4jAuthenticationToken unauthenticated(SessionToken credentials) {
-        Objects.requireNonNull(credentials, "credentials 不能为空");
-        return new Web4jAuthenticationToken(null, credentials, null);
+        return unauthenticated(credentials, false);
     }
 
     /**
@@ -84,7 +104,7 @@ public class Web4jAuthenticationToken extends AbstractAuthenticationToken {
     public static Web4jAuthenticationToken authenticated(Web4jSession session) {
         Objects.requireNonNull(session, "session 不能为空");
         Web4jAuthenticationToken token =
-                new Web4jAuthenticationToken(session, null, authoritiesOf(session));
+                new Web4jAuthenticationToken(session, null, authoritiesOf(session), false);
         token.setAuthenticated(true);
         return token;
     }

@@ -49,6 +49,7 @@
           注解切面、ShiroFilterFactoryBean 全套基础设施。
           本模块不再重复装配这些——两套 Bean 定义互相覆盖，谁生效取决于装配顺序。
         -->
+        <!--suppress VulnerableLibrariesLocal -->
         <dependency>
             <groupId>org.apache.shiro</groupId>
             <artifactId>shiro-spring-boot-web-starter</artifactId>
@@ -65,6 +66,7 @@
             <artifactId>spring-boot-autoconfigure</artifactId>
         </dependency>
 
+        <!--suppress VulnerableLibrariesLocal -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

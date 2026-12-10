@@ -31,14 +31,97 @@ public class SecurityConfig {
 
 ---
 
-## `Web4jAuthenticationFilter`
+## 认证链：Filter → AuthenticationManager → Provider
+
+```text
+请求
+  │
+  ▼  Web4jAuthenticationFilter（OncePerRequestFilter）
+  │  ① 从请求取凭证（header 或 cookie）
+  │  ② 判断是否写方法 → 决定要不要校验 CSRF
+  │  ③ authenticationManager.authenticate(Web4jAuthenticationToken.unauthenticated(...))
+  │
+  ▼  ProviderManager（Spring Security）
+  │  遍历所有 AuthenticationProvider，谁 supports() 谁处理
+  │
+  ▼  Web4jAuthenticationProvider（本模块注册）
+  │  调 Web4jAuthenticator.authenticate(credentials, verifyCsrf)
+  │  返回 Web4jAuthenticationToken.authenticated(session)
+  │
+  ▼  SecurityContextHolder.setAuthentication(...)
+     Web4jSessionContext.set(request, session)
+```
+
+### 为什么走 `AuthenticationManager` 而不是直接调 `Web4jAuthenticator`
+
+早期实现是 Filter 直接调 authenticator 再 `SecurityContextHolder.setAuthentication(...)`。效果一样，但代价有两个：
+
+**① 无法与其它认证方式并存。** 想加"用户名密码登录"，得再写一个 Filter 并手动排优先级。
+
+**② 触发 `UserDetailsServiceAutoConfiguration`。** 它的条件是
+`@ConditionalOnMissingBean({AuthenticationManager, AuthenticationProvider, UserDetailsService, AuthenticationManagerResolver})`——四个都没有时，Spring Boot 会建一个内存用户 `user` + 随机密码，启动日志里 WARN 打印：
+
+```text
+Using generated security password: e017e72d-240c-4641-a5ef-b142b681e5e9
+```
+
+这个用户既不是你的账号体系，也无法登录（密码每次启动都变），纯噪音。
+
+**注册了 `Web4jAuthenticationProvider` 之后，条件不满足，WARN 自然消失**——不需要在 `application.yml` 里 `exclude` 自动配置。这是根治和治标的区别。
+
+### `Web4jAuthenticationProvider`
+
+```java
+public class Web4jAuthenticationProvider implements AuthenticationProvider {
+
+    public Authentication authenticate(Authentication authentication) {
+        Web4jAuthenticationToken token = (Web4jAuthenticationToken) authentication;
+        Web4jSession session = authenticator.authenticate(
+                (SessionToken) token.getCredentials(), token.isVerifyCsrf());
+        return Web4jAuthenticationToken.authenticated(session);
+    }
+
+    public boolean supports(Class<?> authentication) {
+        return Web4jAuthenticationToken.class.isAssignableFrom(authentication);
+    }
+}
+```
+
+**异常转换**：`Web4jAuthenticator` 抛的是 `standard4j` 的 `BusinessException`，Provider 转成 Spring Security 的 `AuthenticationException`：
+
+| 情况 | 转换后 |
+|---|---|
+| 账号禁用（错误码含 `DISABLED`） | `DisabledException` |
+| 其它业务错误 | `BadCredentialsException`（原异常挂在 cause） |
+
+**`cause` 必须保留**——Filter 靠它把原始 `BusinessException` 写进 `FilterFailureAttributes`，最终响应才能给出正确的业务码和状态码（如 CSRF 失败是 403）。
+
+### `AuthenticationManager` 为什么自己声明
+
+Spring Security 的 `AuthenticationManager` 由 `AuthenticationConfiguration` 在 `@EnableWebSecurity` 生效后才创建。本模块只提供 `SecurityFilterChain` 的 `@Bean`，没开 `@EnableWebSecurity`，所以容器里没有它——直接注入会启动失败：
+
+```text
+required a bean of type 'AuthenticationManager' that could not be found
+```
+
+所以显式建一个 `ProviderManager`：
+
+```java
+@Bean
+@ConditionalOnMissingBean
+public AuthenticationManager web4jAuthenticationManager(ObjectProvider<AuthenticationProvider> providers) {
+    return new ProviderManager(providers.orderedStream().toList());
+}
+```
+
+用 `ObjectProvider` 延迟取而非直接注入 `List`，避免与自己注册的 Provider 形成构造期依赖。
+
+### `Web4jAuthenticationFilter`
 
 ```java
 public class Web4jAuthenticationFilter extends OncePerRequestFilter {
-    public Web4jAuthenticationFilter(Web4jAuthenticator authenticator,
+    public Web4jAuthenticationFilter(AuthenticationManager authenticationManager,
                                      Web4jCredentialExtractor extractor);
-    @Override
-    protected void doFilterInternal(HttpServletRequest request, ...) { ... }
 }
 ```
 
@@ -69,6 +152,54 @@ public class Web4jAuthenticationFilter extends OncePerRequestFilter {
 不是所有请求都需要认证。`permitAll()` 的路径（登录接口本身、健康检查、静态资源）不应该因为没带 token 就被拦。
 
 "这个路径是否需要认证"由 `authorizeHttpRequests` 决定，Filter 只负责"如果有 token 就认出来"。
+
+### 认证失败的异常处理
+
+Filter 捕获到异常后，**只把原始 `BusinessException` 写进 `FilterFailureAttributes`**：
+
+```java
+catch (Throwable e) {
+    Throwable cause = e.getCause();
+    if (Objects.nonNull(cause))
+        request.setAttribute(FilterFailureAttributes.FAILURE, cause);
+    SecurityContextHolder.clearContext();
+}
+```
+
+为什么不是直接写 `e`：`AuthenticationException` 没有对应的 `ThrowableMapper`，写进去会被兜底成 **500**。而它的 `cause` 是 `BusinessException`——带着 `ResCode`，能给出正确的状态码。
+
+没有 cause 时（Provider 直接抛的 `BadCredentialsException`）什么都不写，让 `AuthenticationEntryPoint` 用 `LOGIN_REQUIRED` 兜底成 **401**。
+
+实测：
+
+| 场景 | 状态码 | 业务码 |
+|---|---|---|
+| 登录成功 | 200 | `0` |
+| 未登录访问受保护接口 | 401 | `W4J.SESSION.LOGIN.REQUIRED` |
+| 登出后继续用旧 token | 401 | `W4J.SESSION.LOGIN.REQUIRED` |
+| 写请求不带 CSRF | **403** | `W4J.SESSION.CSRF.INVALID` |
+
+### 加第二种认证方式
+
+这是走 `AuthenticationProvider` 体系的主要收益。想加"用户名密码登录"：
+
+```java
+@Bean
+public AuthenticationProvider passwordProvider(UserDetailsService uds, PasswordEncoder enc) {
+    DaoAuthenticationProvider p = new DaoAuthenticationProvider(uds);
+    p.setPasswordEncoder(enc);
+    return p;
+}
+```
+
+Spring Security 自动把两个 Provider 串进 `ProviderManager`：
+
+```text
+Web4jAuthenticationToken  →  Web4jAuthenticationProvider（令牌）
+UsernamePasswordAuthenticationToken → DaoAuthenticationProvider（用户名密码）
+```
+
+互不干扰，不需要改 Filter。**`UserDetailsService` 该出现在这里**——它被 `DaoAuthenticationProvider` 消费，而不是被 `web4j` 消费。
 
 ### 写方法的判定
 

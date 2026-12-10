@@ -19,13 +19,15 @@ import com.asialjim.web4j.mvc.credential.Web4jCredentialExtractor;
 import com.asialjim.web4j.mvc.credential.Web4jSessionContext;
 import com.asialjim.web4j.mvc.filter.FilterFailureAttributes;
 import com.asialjim.web4j.session.SessionToken;
-import com.asialjim.web4j.session.Web4jAuthenticator;
 import com.asialjim.web4j.session.Web4jSession;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.NonNull;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -35,62 +37,59 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * 把 web4j 的会话认证结果写进 Spring Security 的上下文。
+ * 从请求里提取会话令牌，交给 {@link AuthenticationManager} 完成认证。
  *
- * <p>这个 Filter <b>不决定</b>请求能不能过。它只做一件事：能认证就填
- * {@code SecurityContext}，不能认证就清空——之后由 Spring Security 的授权环节
- * 按使用方配置的规则决定放行、401 还是 403。
+ * <h2>为什么走 {@code AuthenticationManager} 而不是直接调 {@code Web4jAuthenticator}</h2>
  *
- * <p>这一点很关键。如果这里认证失败就返回 401，那么公开接口（登录页、健康检查、
- * 静态资源）也会被拦住，使用方只能在 {@code permitAll()} 和"放行但没身份"之间二选一，
- * 没法表达"可选登录"这种需求。
+ * <p>直接调 authenticator 再 {@code SecurityContextHolder.setAuthentication(...)}，
+ * 效果上没问题，但绕过了 Spring Security 的认证抽象，代价是：
+ * <ul>
+ *   <li>无法与其它认证方式并存——想加用户名密码登录就得再写一个 Filter 手动排优先级</li>
+ *   <li>{@code AuthenticationManager} 缺席，导致
+ *       {@code UserDetailsServiceAutoConfiguration} 触发，启动日志里多一个用不上的内存用户</li>
+ * </ul>
  *
- * <p>已经存在 {@code Authentication} 时不重复认证——Spring Security 的链上可能有
- * 别的机制（比如记住我、测试用的 {@code @WithMockUser}）先写入了上下文。
+ * <p>走 {@code AuthenticationManager} 后，认证逻辑落在
+ * {@link Web4jAuthenticationProvider} 里，Filter 只负责"取凭证 + 发起认证 + 写上下文"。
  *
- * @author <a href="mailto:asialjim@hotmail.com">Asial Jim</a>
+ * <h2>认证失败为什么不中断请求</h2>
+ *
+ * <p>用户可能只是没登录，或者会话过期——这不是错误，是正常状态。失败信息写进
+ * {@link FilterFailureAttributes#FAILURE}，交给授权环节判断：公开接口放行，
+ * 受保护接口由 {@code AuthenticationEntryPoint} 返回 401。
  */
 @Slf4j
 public class Web4jAuthenticationFilter extends OncePerRequestFilter {
 
     /**
-     * 不校验 CSRF 的方法。
+     * 不需要校验 CSRF 的方法。
      *
-     * <p>这几个方法按 HTTP 语义不应改变服务端状态，CSRF 防护对它们没有意义，
-     * 而且浏览器发起的 {@code GET} 也不会带自定义头。
+     * <p>与 {@code Web4jShiroFilter} 保持同一套判断，两个适配模块的行为必须一致——
+     * 同一个应用同时接两套框架时，不该出现"这边校验那边不校验"。
      */
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
 
-    private final Web4jAuthenticator authenticator;
+    private final AuthenticationManager authenticationManager;
     private final Web4jCredentialExtractor extractor;
 
-    /**
-     * @param authenticator 会话认证器
-     * @param extractor     凭证提取器
-     */
-    public Web4jAuthenticationFilter(Web4jAuthenticator authenticator,
+    public Web4jAuthenticationFilter(AuthenticationManager authenticationManager,
                                      Web4jCredentialExtractor extractor) {
-        this.authenticator = Objects.requireNonNull(authenticator, "authenticator 不能为空");
+        this.authenticationManager = Objects.requireNonNull(authenticationManager, "authenticationManager 不能为空");
         this.extractor = Objects.requireNonNull(extractor, "extractor 不能为空");
     }
 
     @Override
-    protected void doFilterInternal(@SuppressWarnings("NullableProblems") HttpServletRequest request,
-                                    @SuppressWarnings("NullableProblems") HttpServletResponse response,
-                                    @SuppressWarnings("NullableProblems") FilterChain chain) throws ServletException, IOException {
-
+    protected void doFilterInternal(@NonNull HttpServletRequest request,
+                                    @NonNull HttpServletResponse response,
+                                    @NonNull FilterChain chain) throws ServletException, IOException {
         if (Objects.isNull(SecurityContextHolder.getContext().getAuthentication()))
             authenticate(request);
 
         chain.doFilter(request, response);
     }
 
-    /**
-     * 尝试认证；失败只清空上下文，不中断请求。
-     *
-     * @param request 请求
-     */
     private void authenticate(HttpServletRequest request) {
+
         SessionToken credentials = this.extractor.extract(request);
 
         // 提取器的契约是"把能拿到的都拿出来"，实际实现永远返回对象、token 可能为 null。
@@ -102,24 +101,48 @@ public class Web4jAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        try {
-            Web4jSession session = this.authenticator.authenticate(credentials, !SAFE_METHODS.contains(request.getMethod().toUpperCase()));
+        boolean verifyCsrf = !SAFE_METHODS.contains(request.getMethod().toUpperCase());
 
-            SecurityContextHolder.getContext().setAuthentication(Web4jAuthenticationToken.authenticated(session));
+        try {
+            Authentication authentication = this.authenticationManager.authenticate(
+                    Web4jAuthenticationToken.unauthenticated(credentials, verifyCsrf));
+
+            SecurityContextHolder.getContext().setAuthentication(authentication);
 
             // 同时放进请求作用域：业务代码用 Web4jSessionContext.require(request)
             // 取会话，不该因为底层换了安全框架就改写法。三条认证路径都往这里放
+            Web4jSession session = ((Web4jAuthenticationToken) authentication).getSession();
             Web4jSessionContext.set(request, session);
 
             if (log.isDebugEnabled())
                 log.debug("[web4j-security]-认证-成功 userid={} path={}", session.getUserid(), request.getRequestURI());
+
         } catch (Throwable e) {
-            request.setAttribute(FilterFailureAttributes.FAILURE,e);
-            // 认证失败不是错误——用户可能只是没登录，或者登录已过期。
-            // 交给授权环节决定是放行（公开接口）还是拒绝（受保护接口）。
+
+            /*
+             * 认证失败不是错误——用户可能只是没登录，或者登录已过期。
+             * 交给授权环节决定是放行（公开接口）还是拒绝（受保护接口）。
+             *
+             * 关键：只把"有业务含义的原始异常"写进 FILURE。
+             *
+             * AuthenticationException 是 Spring Security 的包装类型，没有对应的
+             * ThrowableMapper，写进去会被兜底成 500。但它的 cause 是
+             * Web4jAuthenticator 抛的 BusinessException——那个带着 ResCode
+             * （如 CSRF 失败是 403、令牌无效是 401），必须保留。
+             *
+             * 没有 cause 时（如 Provider 直接抛的 BadCredentialsException）
+             * 什么都不写，让 AuthenticationEntryPoint 用 LOGIN_REQUIRED 兜底成 401。
+             */
+            Throwable cause = e.getCause();
+            Throwable failure = Objects.nonNull(cause) ? cause : null;
+            if (failure != null)
+                request.setAttribute(FilterFailureAttributes.FAILURE, failure);
+
             SecurityContextHolder.clearContext();
+
             if (log.isDebugEnabled())
-                log.debug("[web4j-security]-认证-失败 path={}",  request.getRequestURI());
+                log.debug("[web4j-security]-认证-失败 type={} path={}",
+                        e.getClass().getSimpleName(), request.getRequestURI());
         }
     }
 }

@@ -15,7 +15,7 @@
  */
 package com.asialjim.web4j.starter.security;
 
-import com.asialjim.web4j.mvc.config.Web4jProperties;
+import com.asialjim.web4j.Web4jProperties;
 import com.asialjim.web4j.mvc.filter.FilterFailureAttributes;
 import com.asialjim.web4j.security.Web4jAuthenticationFilter;
 import com.asialjim.web4j.security.Web4jSecurityCustomizer;

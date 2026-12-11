@@ -15,7 +15,7 @@
  */
 package com.asialjim.web4j.starter.mvc;
 
-import com.asialjim.web4j.mvc.config.Web4jProperties;
+import com.asialjim.web4j.Web4jProperties;
 import com.asialjim.web4j.mvc.credential.Web4jAuthFilter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

@@ -15,7 +15,7 @@
  */
 package com.asialjim.web4j.security;
 
-import com.asialjim.web4j.mvc.config.Web4jProperties;
+import com.asialjim.web4j.Web4jProperties;
 import com.asialjim.web4j.mvc.credential.Web4jCredentialExtractor;
 import com.asialjim.web4j.session.SessionStore;
 import com.asialjim.web4j.session.Web4jAuthenticator;

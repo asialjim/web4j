@@ -16,7 +16,7 @@
 package com.asialjim.web4j.starter.mvc;
 
 import com.asialjim.util4j.jackson.JacksonUtil;
-import com.asialjim.web4j.mvc.config.Web4jProperties;
+import com.asialjim.web4j.Web4jProperties;
 import com.asialjim.web4j.mvc.credential.Web4jAuthFilter;
 import com.asialjim.web4j.mvc.credential.Web4jCredentialExtractor;
 import com.asialjim.web4j.session.SessionStore;

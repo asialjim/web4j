@@ -15,6 +15,7 @@
  */
 package com.asialjim.web4j.mvc.config;
 
+import com.asialjim.web4j.Web4jProperties;
 import com.asialjim.web4j.exception.*;
 import com.asialjim.web4j.internal.InternalCallDetector;
 import com.asialjim.web4j.mvc.internal.HmacInternalCallDetector;

@@ -15,7 +15,7 @@
  */
 package com.asialjim.web4j.starter.shiro;
 
-import com.asialjim.web4j.mvc.config.Web4jProperties;
+import com.asialjim.web4j.Web4jProperties;
 import com.asialjim.web4j.mvc.credential.Web4jCredentialExtractor;
 import com.asialjim.web4j.mvc.filter.FilterFailureAttributes;
 import com.asialjim.web4j.shiro.Web4jShiroFilter;
